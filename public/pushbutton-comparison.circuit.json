@@ -1,0 +1,364 @@
+{
+  "devices": [
+    {
+      "id": "device_lamp_nc",
+      "initial": {},
+      "kind": "lamp",
+      "name": "NC_Lamp",
+      "parameters": {
+        "color": "amber"
+      }
+    },
+    {
+      "id": "device_lamp_no",
+      "initial": {},
+      "kind": "lamp",
+      "name": "NO_Lamp",
+      "parameters": {
+        "color": "amber"
+      }
+    },
+    {
+      "id": "device_pushbutton_nc",
+      "initial": {},
+      "kind": "pushButton",
+      "name": "NC_Button",
+      "parameters": {}
+    },
+    {
+      "id": "device_pushbutton_no",
+      "initial": {},
+      "kind": "pushButton",
+      "name": "NO_Button",
+      "parameters": {}
+    },
+    {
+      "id": "device_supply_comparison",
+      "initial": {},
+      "kind": "dcSupply",
+      "name": "Lesson_Supply",
+      "parameters": {
+        "nominalVoltageV": 24
+      }
+    }
+  ],
+  "format": "circuit-project",
+  "formatVersion": 1,
+  "modelSet": {
+    "id": "core.dc",
+    "version": 1
+  },
+  "projectId": "project_pushbutton_comparison",
+  "revision": 1,
+  "sheets": [
+    {
+      "annotations": [
+        {
+          "id": "annotation_nc_lesson",
+          "position": {
+            "x": 330,
+            "y": 620
+          },
+          "text": "Normally closed (NC): lamp starts on; hold the button to turn it off."
+        },
+        {
+          "id": "annotation_no_lesson",
+          "position": {
+            "x": 330,
+            "y": 320
+          },
+          "text": "Normally open (NO): lamp starts off; hold the button to turn it on."
+        }
+      ],
+      "id": "sheet_pushbutton_comparison",
+      "instances": [
+        {
+          "definition": {
+            "id": "core.lamp",
+            "version": 1
+          },
+          "deviceId": "device_lamp_nc",
+          "id": "instance_lamp_nc",
+          "label": "NC lamp (starts on)",
+          "markings": {
+            "showDeviceName": true,
+            "showLabel": true,
+            "showTerminals": true,
+            "terminalLabels": {}
+          },
+          "parameters": {},
+          "transform": {
+            "mirrorX": false,
+            "position": {
+              "x": 650,
+              "y": 550
+            },
+            "rotation": 0
+          },
+          "variant": "default"
+        },
+        {
+          "definition": {
+            "id": "core.lamp",
+            "version": 1
+          },
+          "deviceId": "device_lamp_no",
+          "id": "instance_lamp_no",
+          "label": "NO lamp (starts off)",
+          "markings": {
+            "showDeviceName": true,
+            "showLabel": true,
+            "showTerminals": true,
+            "terminalLabels": {}
+          },
+          "parameters": {},
+          "transform": {
+            "mirrorX": false,
+            "position": {
+              "x": 650,
+              "y": 250
+            },
+            "rotation": 0
+          },
+          "variant": "default"
+        },
+        {
+          "definition": {
+            "id": "core.pushbutton.nc",
+            "version": 1
+          },
+          "deviceId": "device_pushbutton_nc",
+          "id": "instance_pushbutton_nc",
+          "label": "NC button (released closed)",
+          "markings": {
+            "showDeviceName": true,
+            "showLabel": true,
+            "showTerminals": true,
+            "terminalLabels": {}
+          },
+          "parameters": {},
+          "transform": {
+            "mirrorX": false,
+            "position": {
+              "x": 400,
+              "y": 550
+            },
+            "rotation": 0
+          },
+          "variant": "default"
+        },
+        {
+          "definition": {
+            "id": "core.pushbutton.no",
+            "version": 1
+          },
+          "deviceId": "device_pushbutton_no",
+          "id": "instance_pushbutton_no",
+          "label": "NO button (released open)",
+          "markings": {
+            "showDeviceName": true,
+            "showLabel": true,
+            "showTerminals": true,
+            "terminalLabels": {}
+          },
+          "parameters": {},
+          "transform": {
+            "mirrorX": false,
+            "position": {
+              "x": 400,
+              "y": 250
+            },
+            "rotation": 0
+          },
+          "variant": "default"
+        },
+        {
+          "definition": {
+            "id": "core.dc.supply",
+            "version": 1
+          },
+          "deviceId": "device_supply_comparison",
+          "id": "instance_supply_comparison",
+          "label": "Shared 24 V supply",
+          "markings": {
+            "showDeviceName": true,
+            "showLabel": true,
+            "showTerminals": true,
+            "terminalLabels": {}
+          },
+          "parameters": {},
+          "transform": {
+            "mirrorX": false,
+            "position": {
+              "x": 150,
+              "y": 400
+            },
+            "rotation": 0
+          },
+          "variant": "default"
+        }
+      ],
+      "junctions": [
+        {
+          "id": "junction_shared_positive",
+          "position": {
+            "x": 250,
+            "y": 400
+          }
+        },
+        {
+          "id": "junction_shared_return",
+          "position": {
+            "x": 800,
+            "y": 400
+          }
+        }
+      ],
+      "name": "NO starts off; NC starts on",
+      "page": {
+        "height": 800,
+        "unit": "du",
+        "width": 1000
+      },
+      "wires": [
+        {
+          "from": {
+            "instanceId": "instance_lamp_nc",
+            "kind": "port",
+            "portId": "p2"
+          },
+          "id": "wire_nc_lamp_return",
+          "to": {
+            "junctionId": "junction_shared_return",
+            "kind": "junction"
+          },
+          "waypoints": [
+            {
+              "x": 800,
+              "y": 550
+            }
+          ]
+        },
+        {
+          "from": {
+            "instanceId": "instance_lamp_no",
+            "kind": "port",
+            "portId": "p2"
+          },
+          "id": "wire_no_lamp_return",
+          "to": {
+            "junctionId": "junction_shared_return",
+            "kind": "junction"
+          },
+          "waypoints": [
+            {
+              "x": 800,
+              "y": 250
+            }
+          ]
+        },
+        {
+          "from": {
+            "instanceId": "instance_pushbutton_nc",
+            "kind": "port",
+            "portId": "p2"
+          },
+          "id": "wire_nc_series",
+          "to": {
+            "instanceId": "instance_lamp_nc",
+            "kind": "port",
+            "portId": "p1"
+          },
+          "waypoints": []
+        },
+        {
+          "from": {
+            "junctionId": "junction_shared_positive",
+            "kind": "junction"
+          },
+          "id": "wire_nc_supply",
+          "to": {
+            "instanceId": "instance_pushbutton_nc",
+            "kind": "port",
+            "portId": "p1"
+          },
+          "waypoints": [
+            {
+              "x": 250,
+              "y": 550
+            }
+          ]
+        },
+        {
+          "from": {
+            "instanceId": "instance_pushbutton_no",
+            "kind": "port",
+            "portId": "p2"
+          },
+          "id": "wire_no_series",
+          "to": {
+            "instanceId": "instance_lamp_no",
+            "kind": "port",
+            "portId": "p1"
+          },
+          "waypoints": []
+        },
+        {
+          "from": {
+            "junctionId": "junction_shared_positive",
+            "kind": "junction"
+          },
+          "id": "wire_no_supply",
+          "to": {
+            "instanceId": "instance_pushbutton_no",
+            "kind": "port",
+            "portId": "p1"
+          },
+          "waypoints": [
+            {
+              "x": 250,
+              "y": 250
+            }
+          ]
+        },
+        {
+          "from": {
+            "instanceId": "instance_supply_comparison",
+            "kind": "port",
+            "portId": "plus"
+          },
+          "id": "wire_supply_positive",
+          "to": {
+            "junctionId": "junction_shared_positive",
+            "kind": "junction"
+          },
+          "waypoints": [
+            {
+              "x": 250,
+              "y": 370
+            }
+          ]
+        },
+        {
+          "from": {
+            "instanceId": "instance_supply_comparison",
+            "kind": "port",
+            "portId": "minus"
+          },
+          "id": "wire_supply_return",
+          "to": {
+            "junctionId": "junction_shared_return",
+            "kind": "junction"
+          },
+          "waypoints": [
+            {
+              "x": 800,
+              "y": 430
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "title": "Pushbutton comparison: normally open and normally closed"
+}
