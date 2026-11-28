@@ -6,6 +6,7 @@ import { connect, type Socket } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import { expect, test, type Browser, type BrowserContext, type Page, type Response } from '@playwright/test';
 import { graph, inspectProject, moreFiles } from '../browser/helpers/authoring';
+import { discardThroughGuard } from './discard-guard';
 
 const canonicalURL = 'https://circuits.xuaps.com/';
 const fixturePath = 'selfhold.circuit.json';
@@ -145,15 +146,8 @@ async function verifyDocument(navigate: () => Promise<Response | null>, base: st
   } finally { check(!denied(), 'origin-boundary'); }
 }
 
-async function withDiscard(page: Page, action: () => Promise<void>) {
-  const prompt = page.waitForEvent('dialog', { timeout }).then(async dialog => {
-    if (dialog.type() !== 'prompt' || !dialog.message().includes('Unsaved or unconfirmed work')) {
-      await dialog.dismiss();
-      throw new SmokeFailure('discard-prompt');
-    }
-    await dialog.accept('Discard');
-  });
-  await Promise.all([prompt, action()]);
+async function withDiscard(page: Page, action: (budget: number) => Promise<void>) {
+  await requireCheck(() => discardThroughGuard(page, action, timeout), 'discard-prompt');
 }
 
 test('hosted artifact, editor startup and bundled circuit round trip', async ({ browser, request }) => {
@@ -242,7 +236,7 @@ async function runJourney(page: Page, base: string, { index, workerURL, expected
   const objects = page.getByRole('heading', { name: 'Objects (7 symbols)', exact: true });
   await stage('load-example', async () => {
     await moreFiles(page);
-    await withDiscard(page, () => page.getByRole('button', { name: 'Load example', exact: true }).click());
+    await withDiscard(page, budget => page.getByRole('button', { name: 'Load example', exact: true }).click({ timeout: budget }));
     await expect(objects).toBeVisible();
     await expect(newDesign).toBeEnabled();
     await inspectProject(page);
@@ -289,12 +283,12 @@ async function runJourney(page: Page, base: string, { index, workerURL, expected
 
   await stage('reopen', async () => {
     // Make the UI prove it read the file, rather than merely retaining the loaded design.
-    await withDiscard(page, () => newDesign.click());
+    await withDiscard(page, budget => newDesign.click({ timeout: budget }));
     await expect(page.getByRole('heading', { name: 'Objects (0 symbols)', exact: true })).toBeVisible();
     await expect(newDesign).toBeEnabled();
-    await withDiscard(page, () => page.getByLabel('Open circuit file', { exact: true }).setInputFiles({
+    await withDiscard(page, budget => page.getByLabel('Open circuit file', { exact: true }).setInputFiles({
       name: 'hosted-selfhold.circuit.json', mimeType: 'application/json', buffer: downloadBytes,
-    }));
+    }, { timeout: budget }));
     await expect(fileStatus).toContainText('Design opened');
     await expect(objects).toBeVisible();
     await expect(newDesign).toBeEnabled();
