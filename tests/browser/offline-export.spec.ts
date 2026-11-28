@@ -1,4 +1,4 @@
-import { advanced, inspectProject, moreFiles } from './helpers/authoring';
+import { advanced, graph, inspectProject, moreFiles } from './helpers/authoring';
 import { test, expect } from '@playwright/test';
 import { readFile, readdir, mkdtemp, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 let oracle: typeof import('../../src/core/persistence') & typeof import('../../src/core/domain/geometry') & typeof import('../../src/core/catalog');
 let oracleDir: string;
+const comparisonAssetPath = '/pushbutton-comparison.circuit.json';
 test.beforeAll(async () => {
   oracleDir = await mkdtemp(join(tmpdir(), 'export-oracle-'));
   const outfile = join(oracleDir, 'oracle.mjs');
@@ -32,6 +33,9 @@ for (const stalePath of ['/', '/index.html']) {
       ['/index.html', stalePath === '/index.html' ? stale : html],
       ['/service-worker.js', worker],
       ['/selfhold.circuit.json', await readFile(join(dist, 'selfhold.circuit.json'))],
+      // The future allowlist must be fetchable in this synthetic install without
+      // collecting or reading the intentionally absent RED-phase public asset.
+      [comparisonAssetPath, Buffer.from('{}')],
     ]);
     for (const name of await readdir(join(dist, 'assets'))) {
       files.set(`/assets/${name}`, await readFile(join(dist, 'assets', name)));
@@ -68,7 +72,9 @@ for (const stalePath of ['/', '/index.html']) {
         });
       });
       expect(state).toBe('redundant');
-      for (const path of files.keys()) expect(served.get(path), path).toBe(200);
+      for (const path of files.keys()) {
+        if (path !== comparisonAssetPath || worker.toString().includes(comparisonAssetPath)) expect(served.get(path), path).toBe(200);
+      }
       expect(await page.evaluate(() => caches.keys())).toEqual([]);
     } finally {
       const closed = new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
@@ -88,7 +94,8 @@ test('real production service worker precache controls page and restarts offline
   })).toBe(true);
   const cache = await page.evaluate(async () => { const keys = await caches.keys(); const own = keys.filter(k => k.startsWith('independent-circuit-static-')); return { own, paths: await Promise.all(own.map(async k => (await (await caches.open(k)).keys()).map(r => new URL(r.url).pathname))), controlled: !!navigator.serviceWorker.controller }; });
   expect(cache.controlled).toBe(true); expect(cache.own).toHaveLength(1); expect(cache.own[0]).toMatch(/[a-f0-9]{20}$/);
-  expect(cache.paths[0]).toContain('/index.html'); expect(cache.paths[0]).toContain('/selfhold.circuit.json'); expect(cache.paths[0]?.every(p => ['/', '/index.html', '/selfhold.circuit.json'].includes(p) || p.startsWith('/assets/'))).toBe(true);
+  expect(cache.paths[0]).toContain('/index.html'); expect(cache.paths[0]).toContain('/selfhold.circuit.json'); expect(cache.paths[0]).toContain(comparisonAssetPath);
+  expect(cache.paths[0]?.every(p => ['/', '/index.html', '/selfhold.circuit.json', comparisonAssetPath].includes(p) || p.startsWith('/assets/'))).toBe(true);
   await page.evaluate(async () => { await (await caches.open('unrelated-cache')).put('/other', new Response('keep')); });
   await context.setOffline(true); await page.reload();
   await expect(page.getByRole('heading', { name: 'Independent Circuit Editor' })).toBeVisible(); await page.locator('.file-feedback > summary').click(); await expect(page.getByText('Offline ready', { exact: false })).toBeVisible();
@@ -110,6 +117,39 @@ test('real production service worker precache controls page and restarts offline
   await page.evaluate(async () => { await navigator.serviceWorker.register('/service-worker.js?waiting-policy'); });
   await expect.poll(() => page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration('/'))?.waiting)).toBe(true);
   await expect(page.getByRole('heading', { name: 'Objects (8 symbols)' })).toBeVisible(); await expect(page.locator('header')).toContainText('Unsaved changes');
+});
+
+test('real production service worker caches and runs the pushbutton comparison offline', async ({ page, context }) => {
+  const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/'); await page.locator('.file-feedback > summary').click(); await expect(page.getByText('Offline ready', { exact: false })).toBeVisible();
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
+  const cache = await page.evaluate(async () => { const keys = await caches.keys(); const own = keys.filter(k => k.startsWith('independent-circuit-static-')); return { own, paths: await Promise.all(own.map(async k => (await (await caches.open(k)).keys()).map(r => new URL(r.url).pathname))), controlled: !!navigator.serviceWorker.controller }; });
+  expect(cache.controlled).toBe(true); expect(cache.own).toHaveLength(1); expect(cache.paths[0]).toContain(comparisonAssetPath);
+  await context.setOffline(true); await page.reload();
+  await expect(page.getByRole('heading', { name: 'Independent Circuit Editor' })).toBeVisible(); await page.locator('.file-feedback > summary').click(); await expect(page.getByText('Offline ready', { exact: false })).toBeVisible();
+  await inspectProject(page);
+  page.once('dialog', d => d.accept('Discard')); await moreFiles(page); await page.getByRole('button', { name: /pushbutton comparison/i }).click(); await expect(page.getByRole('heading', { name: 'Objects (5 symbols)' })).toBeVisible();
+  const lesson = await graph(page), instances = lesson.sheets[0]!.instances;
+  const noButton = instances.find(i => i.definition.id === 'core.pushbutton.no')!;
+  const ncButton = instances.find(i => i.definition.id === 'core.pushbutton.nc')!;
+  const lamps = instances.filter(i => i.definition.id === 'core.lamp');
+  const copy = (instance: typeof noButton) => `${lesson.devices.find(d => d.id === instance.deviceId)?.name ?? ''} ${instance.label}`;
+  const noLamp = lamps.find(lamp => /\bNO\b|normally open/i.test(copy(lamp)))!;
+  const ncLamp = lamps.find(lamp => /\bNC\b|normally closed/i.test(copy(lamp)))!;
+  expect(noButton && ncButton && noLamp && ncLamp).toBeTruthy();
+  const runtimeWorkers: string[] = []; page.on('worker', w => runtimeWorkers.push(w.url()));
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  const noLit = page.locator(`[data-observable="${noLamp.id}/lit"]`), ncLit = page.locator(`[data-observable="${ncLamp.id}/lit"]`);
+  await expect(noLit).toContainText('false'); await expect(ncLit).toContainText('true');
+  await page.locator(`[data-actuator="${noButton.id}"]`).focus(); await page.keyboard.down(' ');
+  await expect(noLit).toContainText('true'); await expect(ncLit).toContainText('true'); await page.keyboard.up(' ');
+  await expect(noLit).toContainText('false'); await expect(ncLit).toContainText('true');
+  await page.locator(`[data-actuator="${ncButton.id}"]`).focus(); await page.keyboard.down('Enter');
+  await expect(noLit).toContainText('false'); await expect(ncLit).toContainText('false'); await page.keyboard.up('Enter');
+  await expect(noLit).toContainText('false'); await expect(ncLit).toContainText('true');
+  expect(runtimeWorkers.some(p => /worker-.*\.js/.test(p))).toBe(true);
+  await page.getByRole('button', { name: 'Stop simulation', exact: true }).click();
+  expect(await graph(page)).toEqual(lesson); expect(errors).toEqual([]);
 });
 
 test('actual standalone SVG download parses hostile labels as inert text; design print hides authoring and overlays', async ({ page }) => {
