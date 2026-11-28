@@ -21,6 +21,22 @@ All Pages-capable runs share one concurrency group from verification through hos
 
 After a successful automatic `main` delivery and hosted smoke, a separate, time-limited Actions job attempts to retain a small `release-identity-<run>-<attempt>` JSON receipt without changing the hosted-smoke result. A successfully uploaded receipt is configured for seven-day retention; after upload, the evidence job attempts to report its raw SHA-256 in the run summary. The receipt binds the verified source and raw build-manifest digests to that successful run and attempt; it does not contain the deployed files or authorize a rollback. A missing, expired, or mismatched receipt is not evidence of known-good bytes.
 
+### Check retained evidence without publishing
+
+On Linux, use Python 3 and an already-installed trusted native Git executable that runs without `HOME` or ambient configuration. Supply its absolute path (not a shell wrapper). Supply the saved receipt, its **independently recorded raw SHA-256 from the successful run summary** (do not derive the expected value from the supplied file), the exact run/attempt and release SHA, and an already-extracted retained or reproduced `dist/ui` directory. Use a trusted local organization clone whose `origin/main` ref matches the exact protected `main` SHA verified separately before the rehearsal. Keep those local inputs stable while checking.
+
+```sh
+python3 -B scripts/check-release-evidence.py \
+  --receipt "$RECEIPT" --receipt-sha256 "$TRUSTED_RECEIPT_SHA256" \
+  --run "$DELIVERY_RUN" --attempt "$DELIVERY_ATTEMPT" --source "$RELEASE_SHA" \
+  --artifact "$EXTRACTED_UI" --repo "$TRUSTED_CLONE" --trusted-main "$VERIFIED_MAIN_SHA" \
+  --git "$TRUSTED_GIT_BINARY"
+```
+
+The checker is offline: it does not fetch anything, unzip files, rebuild, probe the site, dispatch, or deploy. It requires the exact unpeeled local `origin/main` ref to be the trusted commit, rejects legacy Git graft metadata, and rejects wrong provenance, a non-ancestor commit, and missing or changed manifest and artifact bytes. A pass means `eligible-for-owner-decision` only; it does not prove the historical bytes are still hosted. Missing or expired evidence is unavailable, not a pass. The focused checks use only synthetic evidence and disposable Git objects: `ROLLBACK_TEST_GIT="$TRUSTED_GIT_BINARY" python3 -B -m unittest discover -s tests/operations -v`.
+
+### Authorized rollback procedure
+
 Use **Actions → CI and Pages delivery → Run workflow** on the default branch:
 
 1. Enter a previously successful exact 40-hex Git commit SHA in `target_ref`.
