@@ -1,8 +1,8 @@
 import type { Project } from '../../../core/domain/types';
-import type { RuntimeView } from '../../../core/engine';
+import type { Action, RuntimeView } from '../../../core/engine';
 export type Context = Readonly<{ epoch: number; document: number; projectId: string; revision: number; runId: string }>;
 export type Mode = 'Editing' | 'Running' | 'Paused' | 'Faulted';
-export type Command = { kind: 'start'; project: Project } | { kind: 'pause' | 'resume' | 'step' | 'release' } | { kind: 'input'; instanceId: string; action: 'press' | 'release' };
+export type Command = { kind: 'start'; project: Project } | { kind: 'pause' | 'resume' | 'step' | 'release' } | { kind: 'input'; instanceId: string; action: Action['action'] };
 export type Request = { context: Context; sequence: number; command: Command };
 export type Publication = { context: Context; sequence: number; publication: number; mode: Mode; runtime: RuntimeView | null; error: string | null };
 export function sameContext(a: Context | undefined, b: Context): boolean {

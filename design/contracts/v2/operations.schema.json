@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:circuit-editor:schema:operations:2",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "circuit-operations"
+    },
+    "formatVersion": {
+      "const": 2
+    },
+    "target": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+        },
+        "expectedRevision": {
+          "$ref": "urn:circuit-editor:schema:common:1#/$defs/revision"
+        },
+        "modelSet": {
+          "$ref": "urn:circuit-editor:schema:common:2#/$defs/modelSet"
+        }
+      },
+      "required": [
+        "projectId",
+        "expectedRevision",
+        "modelSet"
+      ],
+      "additionalProperties": false
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "urn:circuit-editor:schema:operations:1#/properties/operations/items"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "const": "device.create"
+              },
+              "device": {
+                "$ref": "urn:circuit-editor:schema:common:2#/$defs/device_maintainedSwitch"
+              }
+            },
+            "required": [
+              "op",
+              "device"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 10000
+    }
+  },
+  "required": [
+    "format",
+    "formatVersion",
+    "target",
+    "operations"
+  ],
+  "additionalProperties": false
+}

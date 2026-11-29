@@ -47,7 +47,7 @@ test('invalid/future/duplicate/oversized opens preserve design and undo history;
   for (const [text, code] of [
     ['{', 'MALFORMED_JSON'],
     ['{"format":1,"format":2}', 'DUPLICATE_KEY'],
-    [JSON.stringify({ ...before, formatVersion: 2 }), 'INVALID_SHAPE'],
+    [JSON.stringify({ ...before, formatVersion: 99 }), 'INVALID_SHAPE'],
     [' '.repeat(10485761), 'RESOURCE_LIMIT'],
   ] as const) {
     const uploadDir = code === 'RESOURCE_LIMIT' ? await mkdtemp(join(tmpdir(), 'browser-oversized-upload-')) : undefined;
@@ -162,7 +162,7 @@ test('native open adapter cancellation/future/slow read preserves file associati
     Object.defineProperty(window, 'showSaveFilePicker', { value: async () => { saves++; (window as unknown as { picks: number }).picks = saves; return handle; } });
     Object.defineProperty(window, 'showOpenFilePicker', { value: async () => {
       opens++; if (opens === 1) throw new DOMException('canceled', 'AbortError');
-      return [{ ...handle, name: 'selected.circuit.json', getFile: async () => { await new Promise(r => setTimeout(r, 350)); return new File([opens === 2 ? sample.replace('"formatVersion": 1', '"formatVersion": 2') : sample], 'selected.circuit.json'); } }];
+      return [{ ...handle, name: 'selected.circuit.json', getFile: async () => { await new Promise(r => setTimeout(r, 350)); return new File([opens === 2 ? sample.replace('"formatVersion": 1', '"formatVersion": 99') : sample], 'selected.circuit.json'); } }];
     } });
   }, sample);
   await start(page); await place(page); await page.getByRole('button', { name: 'Save', exact: true }).click(); await expect(page.getByTestId('file-status')).toContainText('Last successful native save: associated.circuit.json.'); const original = await graph(page);

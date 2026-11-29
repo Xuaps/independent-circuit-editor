@@ -50,7 +50,7 @@ export function compileProject(input: unknown): Result<Compiled> {
   const nodes: Node[] = [], contacts: Pair[] = [], loads: Pair[] = [], sources: Pair[] = [];
   for (const sheet of p.sheets) {
     for (const i of sheet.instances) {
-      const d = getDefinition(i.definition.id, i.definition.version)!;
+      const d = getDefinition(i.definition.id, i.definition.version, p.modelSet.version)!;
       for (const port of d.ports) nodes.push({ id: terminalKey(i.id, port.id), kind: 'port', objectId: i.id, portId: port.id });
       const pair: Pair = { instanceId: i.id, deviceId: i.deviceId!, definitionId: d.id, definitionVersion: d.version, a: terminalKey(i.id, d.ports[0]!.id), b: terminalKey(i.id, d.ports[1]!.id) };
       if (d.ports.every(port => port.role === 'switched')) contacts.push(pair);

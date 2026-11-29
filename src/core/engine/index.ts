@@ -1,14 +1,14 @@
-import { limitedMetadata } from '../../contracts/metadata';
+import { deviceObservablesFor } from '../../contracts/metadata';
 import { compileProject } from '../compiler';
 import { validateProject } from '../domain/project';
 import { diagnostic, snapshot, type Diagnostic, type Instance, type ObservableValue, type ProbeTarget, type Result, type Scenario } from '../domain/types';
 import { evaluateElectrical, type ElectricalResult } from '../electrical';
 import { isolateData } from '../persistence/json';
-import { getModel, known } from './models';
+import { getModel, known, type ActionName } from './models';
 export { models, getModel } from './models';
 export const RUNTIME_LIMITS = Object.freeze({ time: 86400000, delta: 128, events: 100000, trace: 100000, interactiveTrace: 10000, traceBytes: 32 * 1024 * 1024, pending: 1024, observations: 10000 });
 export type RuntimeLimits = Readonly<{ maxDeltaCycles: number; maxEvents: number; maxTraceEntries: number; traceBytes: number; pending: number }>;
-export type Action = Readonly<{ instanceId: string; action: 'press' | 'release'; payload: Readonly<Record<string, never>> }>;
+export type Action = Readonly<{ instanceId: string; action: ActionName; payload: Readonly<Record<string, never>> }>;
 export type Transaction = Scenario['inputs'][number];
 export type Observation = Readonly<{ target: ProbeTarget; observable: string; value: ObservableValue }>;
 export type Frame = Readonly<{ atMs: number; observations: readonly Observation[] }>;
@@ -34,10 +34,12 @@ export function createEngine(input: unknown, runId: string, lower: Partial<Runti
   const p = checked.value, c = compiled.value;
   const instances = p.sheets.flatMap(s => s.instances).sort((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const byInstance = new Map(instances.map(i => [i.id, i]));
-  const owners = instances.filter(i => getModel(i.definition.id)!.definition.role === 'controller');
+  const modelFor = (i: Instance) => getModel(i.definition.id, i.definition.version, p.modelSet.version)!;
+  const stateId = (i: Instance) => modelFor(i).definition.behavior.stateOwner === 'instance' ? i.id : i.deviceId!;
+  const owners = instances.filter(i => modelFor(i).definition.role === 'controller');
   const ownerByDevice = new Map(owners.map(i => [i.deviceId!, i]));
-  const buttons = owners.filter(i => getModel(i.definition.id)!.definition.deviceKind === 'pushButton');
-  let states = new Map(owners.map(i => [i.deviceId!, getModel(i.definition.id)!.initialize()]));
+  const buttons = owners.filter(i => modelFor(i).definition.deviceKind === 'pushButton');
+  let states = new Map(owners.map(i => [stateId(i), modelFor(i).initialize()]));
   let status: Status = 'active', time = 0, committed: number | null = null, publication = 0, events = 0, sequence = 0;
   let pending: Transaction[] = [], frames: Frame[] = [], retainedBytes = 0, live: readonly Observation[] = [], diagnostics: readonly Diagnostic[] = [];
   let electrical: Extract<ElectricalResult, { ok: true }> | null = null;
@@ -46,12 +48,13 @@ export function createEngine(input: unknown, runId: string, lower: Partial<Runti
     const result: Observation[] = [], loads = new Map(solved?.loads.map(l => [l.instanceId, l.powered]) ?? []);
     for (const d of [...p.devices].sort((a,b) => a.id < b.id ? -1 : 1)) {
       const owner = ownerByDevice.get(d.id);
-      const observable = Object.keys(limitedMetadata.deviceObservables[d.kind])[0]!;
+      const observable = Object.keys(deviceObservablesFor(p.modelSet.version, d.kind) ?? {})[0];
+      if (!observable) continue;
       result.push({ target: { kind: 'device', id: d.id }, observable, value: owner ? known(state.get(d.id)!) : { quality: 'unknown', code: 'UNPLACED_DEVICE' } });
     }
     for (const i of instances) {
-      const model = getModel(i.definition.id)!;
-      for (const [observable, value] of Object.entries(model.instanceValues(state.get(i.deviceId!)!, loads.get(i.id) ?? false))) result.push({ target: { kind: 'instance', id: i.id }, observable, value: known(value) });
+      const model = modelFor(i);
+      for (const [observable, value] of Object.entries(model.instanceValues(state.get(stateId(i))!, loads.get(i.id) ?? false))) result.push({ target: { kind: 'instance', id: i.id }, observable, value: known(value) });
     }
     return result;
   }
@@ -68,8 +71,8 @@ export function createEngine(input: unknown, runId: string, lower: Partial<Runti
     const ids = new Set<string>();
     for (const row of a) {
       if (!row || typeof row !== 'object' || Array.isArray(row) || Object.keys(row).sort().join(',') !== 'action,instanceId,payload' || typeof row.instanceId !== 'string' || ids.has(row.instanceId)) return fail();
-      const i = byInstance.get(row.instanceId), m = i && getModel(i.definition.id);
-      if (!m || (row.action !== 'press' && row.action !== 'release') || !m.definition.actions.includes(row.action) || !row.payload || typeof row.payload !== 'object' || Array.isArray(row.payload) || Object.keys(row.payload).length) return fail();
+      const i = byInstance.get(row.instanceId), m = i && modelFor(i);
+      if (!m?.action || typeof row.action !== 'string' || !m.definition.actions.includes(row.action) || !row.payload || typeof row.payload !== 'object' || Array.isArray(row.payload) || Object.keys(row.payload).length) return fail();
       ids.add(row.instanceId);
     }
     return { ok: true, value: snapshot(a) as readonly Action[], diagnostics: [] };
@@ -96,7 +99,8 @@ export function createEngine(input: unknown, runId: string, lower: Partial<Runti
     let candidate = new Map(states);
     for (const a of actions) {
       const i = byInstance.get(a.instanceId)!;
-      candidate.set(i.deviceId!, getModel(i.definition.id)!.action!(candidate.get(i.deviceId!)!, a.action as 'press' | 'release'));
+      const id = stateId(i);
+      candidate.set(id, modelFor(i).action!(candidate.get(id)!, a.action as ActionName));
     }
     const seen = new Set<string>();
     for (let delta = 0; delta < limits!.maxDeltaCycles; delta++) {
@@ -104,7 +108,10 @@ export function createEngine(input: unknown, runId: string, lower: Partial<Runti
       const key = JSON.stringify([...candidate]);
       if (seen.has(key)) { terminal('faulted', 'NONCONVERGENT', atMs, undefined, 'faulted'); return false; }
       seen.add(key);
-      const closures = c.contacts.map(i => ({ instanceId: i.instanceId, closed: { quality: 'known' as const, value: getModel(i.definitionId)!.closure!(candidate.get(i.deviceId)!) } }));
+      const closures = c.contacts.map(pair => {
+        const i = byInstance.get(pair.instanceId)!;
+        return { instanceId: i.id, closed: { quality: 'known' as const, value: modelFor(i).closure!(candidate.get(stateId(i))!) } };
+      });
       const solved = evaluateElectrical(c, closures);
       if (!solved.ok) {
         const resource = solved.kind === 'resource-limit';
@@ -112,7 +119,7 @@ export function createEngine(input: unknown, runId: string, lower: Partial<Runti
       }
       const powers = new Map(solved.loads.map(l => [l.instanceId, l.powered]));
       const next = new Map(candidate);
-      for (const i of owners) next.set(i.deviceId!, getModel(i.definition.id)!.transition(candidate.get(i.deviceId!)!, powers.get(i.id) ?? false));
+      for (const i of owners) next.set(stateId(i), modelFor(i).transition(candidate.get(stateId(i))!, powers.get(i.id) ?? false));
       if ([...next].every(([id, v]) => candidate.get(id) === v)) {
         const observations = channels(next, solved), frame = { atMs, observations };
         const size = new TextEncoder().encode(JSON.stringify(frame)).byteLength;

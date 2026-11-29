@@ -1,4 +1,4 @@
-import { validateShapeBounded } from '../../contracts/validation';
+import { inputContractVersion, validateShapeBounded, type ContractVersion } from '../../contracts/validation';
 import { projectFromDecoded, validateProject } from '../domain/project';
 import { diagnostic, snapshot, type Operations, type Project, type Result, type Scenario } from '../domain/types';
 import { budgets, parseStrict, type Limits } from './json';
@@ -8,13 +8,14 @@ export function decodeProject(input: string | Uint8Array, lower: Partial<Limits>
   return parsed.ok ? projectFromDecoded(parsed.value, lower) : parsed;
 }
 /** Decode surfaces only: no operation interpretation, target resolution or scenario execution. */
-export function decodeOperations(input: string | Uint8Array, lower: Partial<Limits> = {}): Result<Operations> { return decodeShape('operations', input, lower); }
-export function decodeScenario(input: string | Uint8Array, lower: Partial<Limits> = {}): Result<Scenario> { return decodeShape('scenario', input, lower); }
-function decodeShape<K extends 'operations' | 'scenario'>(kind: K, input: string | Uint8Array, lower: Partial<Limits>): Result<K extends 'operations' ? Operations : Scenario> {
+export function decodeOperations(input: string | Uint8Array, lower: Partial<Limits> = {}, expectedVersion?: ContractVersion): Result<Operations> { return decodeShape('operations', input, lower, expectedVersion); }
+export function decodeScenario(input: string | Uint8Array, lower: Partial<Limits> = {}, expectedVersion?: ContractVersion): Result<Scenario> { return decodeShape('scenario', input, lower, expectedVersion); }
+function decodeShape<K extends 'operations' | 'scenario'>(kind: K, input: string | Uint8Array, lower: Partial<Limits>, expectedVersion?: ContractVersion): Result<K extends 'operations' ? Operations : Scenario> {
   const parsed = parseStrict(input, lower);
   if (!parsed.ok) return parsed;
-  const shape = validateShapeBounded(kind, parsed.value);
-  if (!shape.valid) return { ok: false, category: 'unsupported-shape', diagnostics: [diagnostic('INVALID_SHAPE', [], `Unsupported ${kind} structure or version`)] };
+  // A negotiated project selects the only secondary schema; parsing failures still take precedence.
+  const version = expectedVersion ?? inputContractVersion(kind, parsed.value);
+  if (version === undefined || !validateShapeBounded(kind, parsed.value, version).valid) return { ok: false, category: 'unsupported-shape', diagnostics: [diagnostic('INVALID_SHAPE', [], `Unsupported ${kind} structure or version`)] };
   if (kind === 'operations') {
     // Count entity creation records, not ID references or repeated port/definition IDs.
     const operations = (parsed.value as Operations).operations;

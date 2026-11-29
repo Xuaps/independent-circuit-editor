@@ -110,6 +110,9 @@ aside { min-height: 0; overflow: auto; background: white; padding: 18px; }
 .simulation h2 { font-size: 14px; }
 .simulation p { font-size: 12px; }
 .simulation [aria-label="Momentary controls"] { display: grid; gap: 8px; }
+.maintained-controls { margin-top: 12px; }
+.maintained-controls > div + div { margin-top: 12px; }
+.maintained-controls button { margin: 0 6px 4px 0; }
 .simulation ul { padding-left: 16px; }
 .simulation ul button { text-align: left; font-size: 12px; padding: 5px; }
 .simulation [role=alert], .diagnostics [role=alert] { border-left: 3px solid #b85b19; padding-left: 8px; }
