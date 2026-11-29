@@ -46,7 +46,7 @@ export function checkSource(file, text) {
   function check(specifier) {
     const target = specifier.startsWith('.') ? clean(path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier))) : specifier;
     if (specifier.startsWith('.')) {
-      if (!target.startsWith('src/core/') && !target.startsWith('src/contracts/') && !(file.startsWith('src/cli/') && (target.startsWith('src/cli/') || target.startsWith('src/hosts/node/'))) && !(file.startsWith('src/hosts/node/') && target.startsWith('src/hosts/node/')) && !(file.startsWith('src/contracts/') && /^design\/contracts\/(?:v1\/[^/]+|v[23]\/(?:common|operations|profile|project|response|scenario)\.schema|v[23]\/core\.dc\.profile)\.json$/.test(target))) errors.push(`${file}: forbidden import ${specifier}`);
+      if (!target.startsWith('src/core/') && !target.startsWith('src/contracts/') && !(file.startsWith('src/cli/') && (target.startsWith('src/cli/') || target.startsWith('src/hosts/node/'))) && !(file.startsWith('src/hosts/node/') && target.startsWith('src/hosts/node/')) && !(file.startsWith('src/contracts/') && /^design\/contracts\/(?:v1\/[^/]+|v[234]\/(?:common|operations|profile|project|response|scenario)\.schema|v[234]\/core\.dc\.profile)\.json$/.test(target))) errors.push(`${file}: forbidden import ${specifier}`);
     } else if (core ? !/^ajv(?:\/|$)/.test(specifier) : file.startsWith('src/hosts/node/') ? !/^node:/.test(specifier) : !/^(?:node:|ajv(?:\/|$))/.test(specifier)) errors.push(`${file}: forbidden dependency ${specifier}`);
   }
   function visit(node) {

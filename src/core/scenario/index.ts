@@ -3,7 +3,7 @@ import type { ContractVersion } from '../../contracts/validation';
 import { getDefinition } from '../catalog';
 import { validateProject } from '../domain/project';
 import { diagnostic, snapshot, type Diagnostic, type Probe, type Project, type Result, type Scenario } from '../domain/types';
-import { createEngine, runtimeLimits, type Engine, type Frame, type RuntimeLimits } from '../engine';
+import { createScenarioEngine, runtimeLimits, type Frame, type RuntimeLimits } from '../engine';
 import { decodeScenario } from '../persistence';
 import { isolateData } from '../persistence/json';
 export type RunReport = Readonly<{
@@ -65,15 +65,15 @@ export function createScenarioRun(projectInput: unknown, scenarioInput: unknown,
   const scenario = validateScenario(project.value, scenarioInput, expectedVersion); if (!scenario.ok) return scenario;
   const s = scenario.value;
   if (!runtimeLimits(lower)) return { ok: false as const, category: 'invalid-document' as const, diagnostics: [diagnostic('INVALID_RUNTIME_OPTIONS')] };
-  const engineResult = createEngine(project.value, runId, { ...lower,
+  const engineResult = createScenarioEngine(project.value, runId, { ...lower,
     maxEvents: Math.min(s.limits.maxEvents, lower.maxEvents ?? 100000),
     maxDeltaCycles: Math.min(s.limits.maxDeltaCycles, lower.maxDeltaCycles ?? 128),
     maxTraceEntries: Math.min(s.limits.maxTraceEntries, lower.maxTraceEntries ?? 100000)
   });
   // Only genuine compilation/preflight rejection is a validation-negative modeled result.
   if (!engineResult.ok && (engineResult.category === 'resource-limit' || engineResult.diagnostics.some(d => d.code === 'INVALID_RUNTIME_OPTIONS'))) return engineResult;
-  const engine: Engine | undefined = engineResult.ok ? engineResult.value : undefined;
-  let cursor = 0, initialized = false, finished = !engine;
+  const runtime = engineResult.ok ? engineResult.value : undefined, engine = runtime?.engine;
+  let cursor = 0, queued = false, initialized = false, finished = !engine;
   const preflight = engineResult.ok ? [] : engineResult.diagnostics.map(d => ({ ...d, objectIds: d.objectIds.slice(0,100), message: d.objectIds.length > 100 ? `${d.code}: showing 100 of ${d.objectIds.length} implicated objects` : d.message }));
   function report(): RunReport {
     const v = engine?.view();
@@ -81,29 +81,40 @@ export function createScenarioRun(projectInput: unknown, scenarioInput: unknown,
       runOutcome: !engine ? 'notStarted' : v!.status === 'active' ? (finished ? 'completed' : 'running') : v!.status === 'stopped' ? 'interrupted' : v!.status,
       untilMs: s.untilMs, finalTimeMs: v?.timeMs ?? null, lastCommittedTimeMs: v?.lastCommittedTimeMs ?? null,
       trace: { complete: !engine || (finished && (v!.status === 'active' || v!.status === 'faulted')),
-        // An earlier same-time commit is history, not the final observation of a failed timestamp.
-        entries: v ? (v.status === 'active' && (finished || s.inputs[cursor]?.atMs !== v.timeMs) ? v.history : v.history.filter(f => f.atMs < v.timeMs)) : [] }, diagnostics: v?.diagnostics ?? preflight });
+        // An earlier same-time commit is not the final observation of an open or failed timestamp.
+        entries: v ? (v.status === 'active' && (finished || (s.inputs[cursor]?.atMs !== v.timeMs && !runtime!.hasDueAt(v.timeMs))) ? v.history : v.history.filter(f => f.atMs < v.timeMs)) : [] }, diagnostics: v?.diagnostics ?? preflight });
   }
   function drive(units = 1): Result<{ done: boolean; processed: number }> {
     if (!Number.isSafeInteger(units) || units < 1 || units > 100000) return { ok: false, category: 'invalid-document', diagnostics: [diagnostic('WORK_RANGE')] };
     let processed = 0;
     while (!finished && processed < units) {
       const next = s.inputs[cursor];
-      if (!initialized && (!next || next.atMs !== 0)) {
-        engine!.drive(0); initialized = true; processed++;
+      if (!initialized && next?.atMs !== 0) {
+        processed += runtime!.advance(0, 1, true).processed;
+        initialized = true;
       } else if (next) {
-        const accepted = engine!.request({ ...next, runId, revision: s.target.revision });
-        if (!accepted.ok) {
-          // Semantic ingress was already validated; a lower trusted resource bound can still reject.
-          engine!.clear('cancel'); finished = true; return accepted;
+        if (!queued) {
+          const accepted = engine!.request({ ...next, runId, revision: s.target.revision });
+          if (!accepted.ok) {
+            engine!.clear('cancel'); finished = true; return accepted;
+          }
+          queued = true;
         }
-        engine!.drive(next.atMs); initialized = true; cursor++; processed++;
-      } else {
-        engine!.drive(s.untilMs); finished = true;
-      }
-      if (engine!.view().status !== 'active') finished = true;
+        // Earlier due work can consume this unit; the accepted input stays queued across yields.
+        // At next.atMs itself, expiry must wait until all same-time input has settled.
+        const step = runtime!.advance(next.atMs, 1, false);
+        processed += step.processed;
+        initialized = true;
+        if (step.reached) { cursor++; queued = false; }
+      } else break;
+      if (!runtime!.active()) finished = true;
     }
-    if (!finished && cursor === s.inputs.length && initialized && engine!.view().status === 'active') { engine!.drive(s.untilMs); finished = true; }
+    if (!finished && cursor === s.inputs.length) {
+      // Allow a work-free clock jump even on an exhausted budget, but never a due settle.
+      const tail = runtime!.advance(s.untilMs, units - processed, true);
+      processed += tail.processed;
+      finished = tail.reached || !runtime!.active();
+    }
     return { ok: true, value: { done: finished, processed }, diagnostics: [] };
   }
   return { ok: true as const, value: Object.freeze({ drive, report, scenario: s, done: () => finished,

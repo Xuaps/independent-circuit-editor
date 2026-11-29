@@ -1,4 +1,4 @@
-import { maintainedSwitchId, selectorControllerId } from '../../core/catalog';
+import { maintainedSwitchId, selectorControllerId, timedContactId, timerCoilId } from '../../core/catalog';
 import { channel, knownBoolean } from './presentation';
 import type { Actuation } from './actuation';
 import type { EditorClient, EditorView } from '../editor/application';
@@ -13,17 +13,20 @@ export function SimulationControls({ client, view, busy, actuation }: { client: 
       <details name="command-menu" className="runtime-menu" onClick={event => { if ((event.target as HTMLElement).closest('button')) event.currentTarget.open = false; }}><summary>Runtime</summary><button onClick={() => { actuation.release(); client.stop(true); }}>Reset runtime</button></details></nav>
   </div>;
 }
-type UnassignedContact = Readonly<{ id: string; label: string }>;
-export function SimulationPanel({ client, view, select, actuation, missingDcSource, unassignedRelayContacts, unassignedSelectorContacts }: {
+type UnassignedSymbol = Readonly<{ id: string; label: string }>;
+export function SimulationPanel({ client, view, select, actuation, missingDcSource, unassignedRelayContacts, unassignedSelectorContacts, unassignedTimers, timerOwnerIssues }: {
   client: EditorClient; view: EditorView; select(ids: string[]): void; actuation: Actuation;
   missingDcSource: boolean;
-  unassignedRelayContacts: readonly UnassignedContact[];
-  unassignedSelectorContacts: readonly UnassignedContact[];
+  unassignedRelayContacts: readonly UnassignedSymbol[];
+  unassignedSelectorContacts: readonly UnassignedSymbol[];
+  unassignedTimers: readonly UnassignedSymbol[];
+  timerOwnerIssues: readonly Readonly<{ name: string; missing: boolean }>[];
 }) {
   const active = view.mode !== 'Editing', runtime = view.runtime;
   const instances = view.design.sheets.flatMap(s => s.instances);
   const switches = instances.filter(i => i.definition.id === maintainedSwitchId);
   const selectors = instances.filter(i => i.definition.id === selectorControllerId);
+  const timers = instances.filter(i => i.definition.id === timerCoilId || i.definition.id === timedContactId);
   const canSet = view.mode === 'Running' || view.mode === 'Paused';
   const pendingBySwitch = new Map<string, { count: number; last: 'ON' | 'OFF' }>();
   const pendingBySelector = new Map<string, { count: number; last: 'A' | 'B' }>();
@@ -40,7 +43,7 @@ export function SimulationPanel({ client, view, select, actuation, missingDcSour
     <h2>Simulation — {view.mode}</h2>
     <p data-testid="runtime-clock">Virtual time: {runtime?.timeMs ?? 0} ms</p>
     {client.runtimeError() && <p role="alert">{client.runtimeError()}</p>}
-    {(missingDcSource || unassignedRelayContacts.length > 0 || unassignedSelectorContacts.length > 0) && <section aria-label="Design readiness">
+    {(missingDcSource || unassignedRelayContacts.length > 0 || unassignedSelectorContacts.length > 0 || unassignedTimers.length > 0 || timerOwnerIssues.length > 0) && <section aria-label="Design readiness">
       <h3>Design readiness</h3>
       {missingDcSource && <p>No DC source is placed. Use Stop simulation to unlock editing, then choose DC source in Build and place one.</p>}
       {unassignedRelayContacts.length > 0 && <>
@@ -53,6 +56,14 @@ export function SimulationPanel({ client, view, select, actuation, missingDcSour
       {unassignedSelectorContacts.length > 0 && <>
         <p>Use <strong>Stop simulation</strong> to unlock editing, then select the unassigned contact. In the Selection inspector, choose the intended selector under <strong>Bound device</strong>, then choose <strong>Apply binding</strong>.</p>
         <ul>{unassignedSelectorContacts.map(({ id, label }) => <li key={id}><button onClick={() => select([id])}>Select {label}</button></li>)}</ul>
+      </>}
+      {unassignedTimers.length > 0 && <>
+        <p>Use <strong>Stop simulation</strong> to unlock editing, then select the unassigned timer symbol. Choose the intended timer under <strong>Bound device</strong>, then <strong>Apply binding</strong>.</p>
+        <ul>{unassignedTimers.map(({ id, label }) => <li key={id}><button onClick={() => select([id])}>Select {label}</button></li>)}</ul>
+      </>}
+      {timerOwnerIssues.length > 0 && <>
+        <p>Use <strong>Stop simulation</strong> to unlock editing. Each linked timer needs exactly one on-delay coil bound to it.</p>
+        <ul>{timerOwnerIssues.map(({ name, missing }) => <li key={name}>{name}: {missing ? 'Bind one on-delay coil or link the contact to a timer with a coil.' : 'Remove or rebind the extra coils.'}</li>)}</ul>
       </>}
     </section>}
 
@@ -90,6 +101,24 @@ export function SimulationPanel({ client, view, select, actuation, missingDcSour
           <button disabled={!canSet} aria-label={`Select A for ${name}`} aria-describedby={describedBy} onClick={() => client.control({ kind: 'input', instanceId: i.id, action: 'selectA' })}>Select A</button>
           <button disabled={!canSet} aria-label={`Select B for ${name}`} aria-describedby={describedBy} onClick={() => client.control({ kind: 'input', instanceId: i.id, action: 'selectB' })}>Select B</button>
           <div id={pendingId} role="status">{pending && <p>Pending: {pending.count === 1 ? pending.last : `${pending.count} commands (last: ${pending.last})`} · Step or Resume to apply</p>}</div>
+        </div>;
+      })}
+    </section>}
+    {(active || runtime) && timers.length > 0 && <section aria-label="Fixed on-delay timer status">
+      <h3>Fixed on-delay timers</h3>
+      <p>Delay completes after 1,000 uninterrupted virtual ms of coil power. Pause freezes virtual time; Step advances it and applies due changes.</p>
+      {timers.map(i => {
+        const coil = i.definition.id === timerCoilId;
+        const name = view.design.devices.find(d => d.id === i.deviceId)?.name ?? 'Unassigned';
+        const value = runtime && knownBoolean(channel(runtime, 'instance', i.id, coil ? 'powered' : 'closed'));
+        const done = runtime && knownBoolean(channel(runtime, 'device', i.deviceId, 'done'));
+        const nameId = `timer-symbol-${i.id}`;
+        return <div key={i.id} role="group" aria-labelledby={nameId}>
+          <h4 id={nameId}>{name} · {coil ? 'On-delay coil' : 'Timed NO'}{i.label && ` · ${i.label}`}</h4>
+          {coil ? <>
+            <p role="status">Coil: {value === true ? 'Powered' : value === false ? 'Not powered' : 'Unavailable'}</p>
+            <p role="status">Delay complete: {done === true ? 'Yes' : done === false ? 'No' : 'Unavailable'}</p>
+          </> : <p role="status">Timed NO contact: {value === true ? 'Closed' : value === false ? 'Open' : 'Unavailable'}</p>}
         </div>;
       })}
     </section>}

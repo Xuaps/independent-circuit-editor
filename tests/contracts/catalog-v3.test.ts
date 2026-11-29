@@ -47,7 +47,7 @@ it('project: v3 permits an unassigned selector draft but no persisted selection,
   const extraIdentity = { ...project, modelSet: { ...modelSet, extra: true } };
   expect(inputContractVersion('project', mixed)).toBeUndefined();
   expect(inputContractVersion('project', extraIdentity)).toBeUndefined();
-  expect(inputContractVersion('project', { ...project, formatVersion: 4, modelSet: { ...modelSet, version: 4 } })).toBeUndefined();
+  expect(inputContractVersion('project', { ...project, formatVersion: 5, modelSet: { ...modelSet, version: 5 } })).toBeUndefined();
   invalidInput('project', mixed, extraIdentity,
     { ...project, devices: [{ ...device, initial: { selectedB: true } }] },
     { ...project, devices: [{ ...device, parameters: { selectedB: true } }] },

@@ -10,7 +10,7 @@ type DeviceV1 = DeviceBase & (
   | { readonly kind: 'dcSupply'; readonly parameters: Readonly<{ nominalVoltageV: 24 }> }
   | { readonly kind: 'pushButton' | 'relay'; readonly parameters: Empty }
   | { readonly kind: 'lamp'; readonly parameters: Readonly<{ color: LampColor }> });
-export type Device = DeviceV1 | (DeviceBase & Readonly<{ kind: 'maintainedSwitch' | 'selectorAB'; parameters: Empty }>);
+export type Device = DeviceV1 | (DeviceBase & Readonly<{ kind: 'maintainedSwitch' | 'selectorAB' | 'onDelayTimer'; parameters: Empty }>);
 export type Markings = Readonly<{ showDeviceName: boolean; showLabel: boolean; showTerminals: boolean; terminalLabels: Readonly<Record<string, string>> }>;
 export type Instance = Readonly<{ id: string; definition: Readonly<{ id: string; version: 1 }>; variant: 'default'; deviceId: string | null; parameters: Empty; transform: Transform; label: string; markings: Markings }>;
 export type Junction = Readonly<{ id: string; position: Point }>;
@@ -19,12 +19,13 @@ export type Wire = Readonly<{ id: string; from: Endpoint; to: Endpoint; waypoint
 export type Annotation = Readonly<{ id: string; position: Point; text: string }>;
 export type Page = Readonly<{ width: number; height: number; unit: 'du' }>;
 export type Sheet = Readonly<{ id: string; name: string; page: Page; instances: readonly Instance[]; junctions: readonly Junction[]; wires: readonly Wire[]; annotations: readonly Annotation[] }>;
-export type ProfileVersion = 1 | 2 | 3;
+export type ProfileVersion = 1 | 2 | 3 | 4;
 export type ModelSet<V extends ProfileVersion = ProfileVersion> = Readonly<{ id: 'core.dc'; version: V }>;
 export type Project = Readonly<{ format: 'circuit-project'; projectId: string; revision: number; title: string; devices: readonly Device[]; sheets: readonly Sheet[] }> & (
   | Readonly<{ formatVersion: 1; modelSet: ModelSet<1> }>
   | Readonly<{ formatVersion: 2; modelSet: ModelSet<2> }>
-  | Readonly<{ formatVersion: 3; modelSet: ModelSet<3> }>);
+  | Readonly<{ formatVersion: 3; modelSet: ModelSet<3> }>
+  | Readonly<{ formatVersion: 4; modelSet: ModelSet<4> }>);
 export type Operation =
  | Readonly<{ op: 'device.create'; device: Device }>
  | Readonly<{ op: 'device.rename'; deviceId: string; name: string }>
@@ -47,7 +48,8 @@ type OperationTarget = Readonly<{ projectId: string; expectedRevision: number }>
 export type Operations = Readonly<{ format: 'circuit-operations'; operations: readonly Operation[] }> & (
   | Readonly<{ formatVersion: 1; target: OperationTarget }>
   | Readonly<{ formatVersion: 2; target: OperationTarget & Readonly<{ modelSet: ModelSet<2> }> }>
-  | Readonly<{ formatVersion: 3; target: OperationTarget & Readonly<{ modelSet: ModelSet<3> }> }>);
+  | Readonly<{ formatVersion: 3; target: OperationTarget & Readonly<{ modelSet: ModelSet<3> }> }>
+  | Readonly<{ formatVersion: 4; target: OperationTarget & Readonly<{ modelSet: ModelSet<4> }> }>);
 export type ObservableValue = Readonly<{ quality: 'known'; value: Scalar }> | Readonly<{ quality: 'unknown' | 'unsupported' | 'faulted'; code: string }>;
 export type ProbeTarget = Readonly<{ kind: 'device' | 'instance'; id: string }>;
 export type Probe = Readonly<{ atMs: number; target: ProbeTarget; observable: string }>;

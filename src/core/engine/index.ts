@@ -1,4 +1,5 @@
 import { deviceObservablesFor } from '../../contracts/metadata';
+import { timerCoilId } from '../catalog';
 import { compileProject } from '../compiler';
 import { validateProject } from '../domain/project';
 import { diagnostic, snapshot, type Diagnostic, type Instance, type ObservableValue, type ProbeTarget, type Result, type Scenario } from '../domain/types';
@@ -14,6 +15,7 @@ export type Observation = Readonly<{ target: ProbeTarget; observable: string; va
 export type Frame = Readonly<{ atMs: number; observations: readonly Observation[] }>;
 export type Status = 'active' | 'faulted' | 'resourceLimited' | 'interrupted' | 'stopped';
 export type RuntimeView = Readonly<{ runId: string; revision: number; status: Status; timeMs: number; lastCommittedTimeMs: number | null; publication: number; processedEvents: number; pending: readonly Transaction[]; live: readonly Observation[]; electrical: Extract<ElectricalResult, { ok: true }> | null; history: readonly Frame[]; traceBytes: number; complete: boolean; diagnostics: readonly Diagnostic[] }>;
+const TON_DELAY_MS = 1000;
 export const validTime = (t: number) => Number.isSafeInteger(t) && t >= 0 && t <= RUNTIME_LIMITS.time;
 export function runtimeLimits(lower: Partial<RuntimeLimits> = {}): RuntimeLimits | undefined {
   const values = { maxDeltaCycles: 128, maxEvents: 100000, maxTraceEntries: 10000, traceBytes: RUNTIME_LIMITS.traceBytes, pending: 1024, ...lower };
@@ -26,7 +28,7 @@ function wireDiagnostics(ds: readonly Diagnostic[], atMs: number): readonly Diag
 }
 /** Creation validates/compiles but deliberately does not evaluate the released state.
  * First transaction at zero may open a rest-state short. Hosts must initialize before advancing. */
-export function createEngine(input: unknown, runId: string, lower: Partial<RuntimeLimits> = {}) {
+function createRuntime(input: unknown, runId: string, lower: Partial<RuntimeLimits> = {}) {
   const checked = validateProject(input); if (!checked.ok) return checked;
   const limits = runtimeLimits(lower);
   if (!limits || typeof runId !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(runId)) return { ok: false as const, category: 'invalid-document' as const, diagnostics: [diagnostic('INVALID_RUNTIME_OPTIONS')] };
@@ -39,7 +41,10 @@ export function createEngine(input: unknown, runId: string, lower: Partial<Runti
   const owners = instances.filter(i => modelFor(i).definition.role === 'controller');
   const ownerByDevice = new Map(owners.map(i => [i.deviceId!, i]));
   const buttons = owners.filter(i => modelFor(i).definition.deviceKind === 'pushButton');
+  const timers = owners.filter(i => i.definition.id === timerCoilId);
   let states = new Map(owners.map(i => [stateId(i), modelFor(i).initialize()]));
+  // Only effective deadlines exist. Off → On replaces the entry even at the same timestamp.
+  let deadlines = new Map<string, number>();
   let status: Status = 'active', time = 0, committed: number | null = null, publication = 0, events = 0, sequence = 0;
   let pending: Transaction[] = [], frames: Frame[] = [], retainedBytes = 0, live: readonly Observation[] = [], diagnostics: readonly Diagnostic[] = [];
   let electrical: Extract<ElectricalResult, { ok: true }> | null = null;
@@ -61,7 +66,7 @@ export function createEngine(input: unknown, runId: string, lower: Partial<Runti
   live = unavailable('unknown', 'NOT_INITIALIZED');
   function view(): RuntimeView { return snapshot({ runId, revision: p.revision, status, timeMs: time, lastCommittedTimeMs: committed, publication, processedEvents: events, pending, live, electrical, history: frames, traceBytes: retainedBytes, complete: (status === 'active' && committed !== null) || status === 'faulted', diagnostics }); }
   function terminal(next: Status, code: string, atMs: number, ds: readonly Diagnostic[] = [diagnostic(code)], quality: 'unknown' | 'unsupported' | 'faulted' = 'unknown') {
-    status = next; time = atMs; pending = []; electrical = null; diagnostics = wireDiagnostics(ds, atMs); live = unavailable(quality, code); publication++;
+    status = next; time = atMs; pending = []; deadlines.clear(); electrical = null; diagnostics = wireDiagnostics(ds, atMs); live = unavailable(quality, code); publication++;
   }
   function validateActions(input: unknown, trustedRelease = false): Result<readonly Action[]> {
     const isolated = isolateData(input); if (!isolated.ok) return isolated;
@@ -93,10 +98,15 @@ export function createEngine(input: unknown, runId: string, lower: Partial<Runti
     pending.push(transaction); sequence = r.sequence;
     return { ok: true, value: transaction, diagnostics: [] };
   }
-  function settle(atMs: number, actions: readonly Transaction['actions'][number][], external: boolean): boolean {
-    if (external && events >= limits!.maxEvents) { terminal('resourceLimited', 'EVENT_LIMIT', atMs); return false; }
-    if (external) events++;
+  function settle(atMs: number, actions: readonly Transaction['actions'][number][], kind: 'initial' | 'input' | 'due'): boolean {
+    if (kind !== 'initial' && events >= limits!.maxEvents) { terminal('resourceLimited', 'EVENT_LIMIT', atMs); return false; }
+    if (kind !== 'initial') events++;
     let candidate = new Map(states);
+    const candidateDeadlines = timers.length ? new Map(deadlines) : deadlines;
+    if (kind === 'due') for (const [id, due] of candidateDeadlines) if (due === atMs) {
+      candidate.set(id, true);
+      candidateDeadlines.delete(id);
+    }
     for (const a of actions) {
       const i = byInstance.get(a.instanceId)!;
       const id = stateId(i);
@@ -121,12 +131,21 @@ export function createEngine(input: unknown, runId: string, lower: Partial<Runti
       const next = new Map(candidate);
       for (const i of owners) next.set(stateId(i), modelFor(i).transition(candidate.get(stateId(i))!, powers.get(i.id) ?? false));
       if ([...next].every(([id, v]) => candidate.get(id) === v)) {
+        for (const timer of timers) {
+          const id = timer.deviceId!;
+          if (!powers.get(timer.id) || next.get(id)) candidateDeadlines.delete(id);
+          else if (!candidateDeadlines.has(id)) {
+            const due = atMs + TON_DELAY_MS;
+            if (!validTime(due)) { terminal('resourceLimited', 'TIME_RANGE', atMs); return false; }
+            candidateDeadlines.set(id, due);
+          }
+        }
         const observations = channels(next, solved), frame = { atMs, observations };
         const size = new TextEncoder().encode(JSON.stringify(frame)).byteLength;
         const replace = frames.at(-1)?.atMs === atMs;
         const previousSize = replace ? new TextEncoder().encode(JSON.stringify(frames.at(-1)!)).byteLength : 0;
         if (observations.length > RUNTIME_LIMITS.observations || (!replace && frames.length >= limits!.maxTraceEntries) || retainedBytes - previousSize + size > limits!.traceBytes) { terminal('resourceLimited', 'TRACE_LIMIT', atMs); return false; }
-        states = next; time = atMs; committed = atMs; live = observations; electrical = solved;
+        states = next; deadlines = candidateDeadlines; time = atMs; committed = atMs; live = observations; electrical = solved;
         if (replace) frames[frames.length - 1] = frame; else frames.push(frame);
         retainedBytes += size - previousSize; publication++; return true;
       }
@@ -139,21 +158,37 @@ export function createEngine(input: unknown, runId: string, lower: Partial<Runti
     if (status !== 'active') return false;
     if (committed !== null) return true;
     // Pending zero-time inputs are evaluated instead of an unsolicited rest-state solve.
-    if (pending.length) { const t = pending.shift()!; return settle(t.atMs, t.actions, true); }
-    return settle(0, [], false);
+    if (pending.length) { const t = pending.shift()!; return settle(t.atMs, t.actions, 'input'); }
+    return settle(0, [], 'initial');
   }
-  /** At most units atomic transactions/initial solves; time jumps only once due work is exhausted. */
+  function nextWork(untilMs: number, timestampComplete: boolean) {
+    let dueTime = Infinity;
+    for (const due of deadlines.values()) if (due < dueTime) dueTime = due;
+    const input = pending[0];
+    if (input && input.atMs <= untilMs && input.atMs <= dueTime) return { input };
+    if (dueTime < untilMs || (timestampComplete && dueTime === untilMs)) return { dueTime };
+    return undefined;
+  }
+  function advance(untilMs: number, units: number, timestampComplete: boolean) {
+    let processed = 0;
+    if (committed === null && units > 0) { initialize(); processed++; }
+    let work = status === 'active' ? nextWork(untilMs, timestampComplete) : undefined;
+    while (work && processed < units) {
+      if (work.input) {
+        pending.shift(); settle(work.input.atMs, work.input.actions, 'input');
+      } else settle(work.dueTime, [], 'due');
+      processed++;
+      work = status === 'active' ? nextWork(untilMs, timestampComplete) : undefined;
+    }
+    const reached = status === 'active' && committed !== null && !work;
+    if (reached) time = untilMs;
+    return { reached, processed };
+  }
+  /** At most units atomic settlements; never jump over a queued input or effective due time. */
   function drive(untilMs: number, units = 1): Result<{ reached: boolean; processed: number }> {
     if (!validTime(untilMs) || untilMs < time || !Number.isSafeInteger(units) || units < 1 || units > 100000) return { ok: false, category: 'invalid-document', diagnostics: [diagnostic('TIME_RANGE')] };
     if (status !== 'active') return { ok: false, category: 'invalid-document', diagnostics: [diagnostic('RUN_TERMINATED')] };
-    let processed = 0;
-    if (committed === null) { initialize(); processed++; }
-    while (status === 'active' && processed < units && pending.length && pending[0]!.atMs <= untilMs) {
-      const t = pending.shift()!; settle(t.atMs, t.actions, true); processed++;
-    }
-    const reached = status === 'active' && !(pending.length && pending[0]!.atMs <= untilMs);
-    if (reached) time = untilMs;
-    return { ok: true, value: { reached, processed }, diagnostics: [] };
+    return { ok: true, value: advance(untilMs, units, true), diagnostics: [] };
   }
   function releaseAll(nextSequence: number): Result<Transaction | null> {
     if (!buttons.length) return { ok: true, value: null, diagnostics: [] };
@@ -161,12 +196,20 @@ export function createEngine(input: unknown, runId: string, lower: Partial<Runti
   }
   function clear(kind: 'stop' | 'reset' | 'cancel') {
     if (kind === 'cancel' && status !== 'active') return;
-    pending = []; states = new Map(); electrical = null;
+    pending = []; states = new Map(); deadlines.clear(); electrical = null;
     if (kind === 'reset') { frames = []; retainedBytes = 0; committed = null; time = 0; diagnostics = []; }
     status = kind === 'cancel' ? 'interrupted' : 'stopped';
     live = unavailable('unknown', kind === 'cancel' ? 'INTERRUPTED' : 'STOPPED'); publication++;
     if (kind === 'cancel') diagnostics = wireDiagnostics([diagnostic('INTERRUPTED')], time);
   }
-  return { ok: true as const, value: Object.freeze({ view, request: (r: unknown) => request(r), validateActions: (a: unknown) => validateActions(a), initialize, drive, releaseAll, clear, identity: snapshot({ projectId: p.projectId, revision: p.revision, modelSet: p.modelSet }), instance: (id: string): Instance | undefined => byInstance.get(id) }), diagnostics: [] };
+  const engine = Object.freeze({ view, request: (r: unknown) => request(r), validateActions: (a: unknown) => validateActions(a), initialize, drive, releaseAll, clear, identity: snapshot({ projectId: p.projectId, revision: p.revision, modelSet: p.modelSet }), instance: (id: string): Instance | undefined => byInstance.get(id) });
+  return { ok: true as const, value: { engine, advance, active: () => status === 'active',
+    hasDueAt: (atMs: number) => nextWork(atMs, true)?.dueTime === atMs }, diagnostics: [] };
+}
+/** Internal scenario-driver seam: hold the target timestamp open while trusted inputs stream. */
+export { createRuntime as createScenarioEngine };
+export function createEngine(...args: Parameters<typeof createRuntime>) {
+  const result = createRuntime(...args);
+  return result.ok ? { ...result, value: result.value.engine } : result;
 }
 export type Engine = Extract<ReturnType<typeof createEngine>, { ok: true }>['value'];

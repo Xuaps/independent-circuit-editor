@@ -1,3 +1,4 @@
+import { timerCoilId } from '../../core/catalog';
 import type { Instance, ObservableValue, ProbeTarget } from '../../core/domain/types';
 import type { RuntimeView } from '../../core/engine';
 
@@ -16,7 +17,7 @@ export function projectGlyph(i: Instance, runtime: Pick<RuntimeView, 'live' | 'p
   if (!runtime) return { primary: missing(), pressed: missing(), energized: missing(), pending: false };
   const key = i.definition.id;
   const primary = key === 'core.dc.supply' ? channel(runtime, 'device', i.deviceId, 'enabled') :
-    channel(runtime, 'instance', i.id, key === 'core.lamp' ? 'lit' : key === 'core.relay.coil' ? 'powered' : 'closed');
+    channel(runtime, 'instance', i.id, key === 'core.lamp' ? 'lit' : key === 'core.relay.coil' || key === timerCoilId ? 'powered' : 'closed');
   return { primary, pressed: channel(runtime, 'device', i.deviceId, 'pressed'), energized: channel(runtime, 'device', i.deviceId, 'energized'), pending: runtime.pending.some(t => t.actions.some(a => a.instanceId === i.id)) };
 }
 export const knownBoolean = (v: ObservableValue) => v.quality === 'known' ? v.value : undefined;

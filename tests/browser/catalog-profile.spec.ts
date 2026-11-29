@@ -7,12 +7,12 @@ import { blankV2 } from '../fixtures/catalog-selector-lessons';
 import { connect, graph, inspectProject, open, place, reveal, runtimeMenu } from './helpers/authoring';
 
 const v1 = { formatVersion: 1, modelSet: { id: 'core.dc', version: 1 } };
-const v3 = { formatVersion: 3, modelSet: { id: 'core.dc', version: 3 } };
+const v4 = { formatVersion: 4, modelSet: { id: 'core.dc', version: 4 } };
 const v2 = { formatVersion: 2, modelSet: { id: 'core.dc', version: 2 } };
 const switchName = /maintained.*switch|switch.*SPST/i;
 const palette = (page: Page) => page.getByRole('complementary', { name: 'Palette and objects' });
 const switchTile = (page: Page) => palette(page).getByRole('button', { name: switchName });
-const profileLabel = (page: Page, version: 1 | 2 | 3) => page.locator('header.project-bar .project-identity')
+const profileLabel = (page: Page, version: 1 | 2 | 4) => page.locator('header.project-bar .project-identity')
   .getByText(new RegExp(`\\b(?:v\\s*|version\\s+|core\\.dc:\\s*)${version}\\b`, 'i'));
 const newDesign = (page: Page) => page.getByRole('button', { name: 'New', exact: true });
 const upload = (page: Page, bytes: Buffer) => page.getByLabel('Open circuit file', { exact: true })
@@ -36,19 +36,19 @@ async function openV2(page: Page) {
   await expect(profileLabel(page, 2)).toBeVisible();
 }
 
-test('a blank browser design identifies the expanded v3 catalog and still offers the maintained switch', async ({ page }) => {
+test('a blank browser design identifies the expanded v4 catalog and still offers the maintained switch', async ({ page }) => {
   await open(page);
   const blank = await graph(page);
-  expect(blank, 'New browser documents use core.dc v3').toMatchObject(v3);
+  expect(blank, 'New browser documents use core.dc v4').toMatchObject(v4);
   expect(blank.sheets[0]).toMatchObject({ instances: [], wires: [], junctions: [], annotations: [] });
-  await expect(profileLabel(page, 3)).toBeVisible();
+  await expect(profileLabel(page, 4)).toBeVisible();
   await expect(switchTile(page)).toBeEnabled();
   const part = await place(page, (await switchTile(page).innerText()).trim(), 300, 100);
   expect(part.definition.id).toBe('core.switch.spst');
-  expect(await graph(page)).toMatchObject(v3);
+  expect(await graph(page)).toMatchObject(v4);
 });
 
-test('uploaded v1 self-hold keeps its profile and edit history on Cancel; guarded New starts blank v3', async ({ page }) => {
+test('uploaded v1 self-hold keeps its profile and edit history on Cancel; guarded New starts blank v4', async ({ page }) => {
   const sample = await readFile('examples/p0/selfhold.circuit.json');
   await open(page);
   await chooseReplacement(page, 'Discard', () => upload(page, sample));
@@ -61,7 +61,7 @@ test('uploaded v1 self-hold keeps its profile and edit history on Cancel; guarde
   await search.fill('switch');
   await expect(switchTile(page)).toHaveCount(0);
   const guidance = palette(page).getByText(/\b(?:new|separate|another)\b/i)
-    .filter({ hasText: /\b(?:v\s*3|version\s+3|core\.dc:\s*3|expanded)\b/i })
+    .filter({ hasText: /\b(?:v\s*4|version\s+4|core\.dc:\s*4|expanded)\b/i })
     .filter({ hasText: /\b(?:design|document|project)\b/i });
   await expect.soft(guidance, 'v1 search explains that the switch requires a separate new expanded design')
     .toBeVisible({ timeout: 1_000 });
@@ -90,16 +90,16 @@ test('uploaded v1 self-hold keeps its profile and edit history on Cancel; guarde
 
   await chooseReplacement(page, 'Discard', () => newDesign(page).click());
   const fresh = await graph(page);
-  expect(fresh, 'Discard authorizes a separate new v3 document, not conversion').toMatchObject(v3);
+  expect(fresh, 'Discard authorizes a separate new v4 document, not conversion').toMatchObject(v4);
   expect(fresh.projectId).not.toBe(draft.projectId);
   expect(fresh.devices).toEqual([]);
   expect(fresh.sheets[0]).toMatchObject({ instances: [], wires: [], junctions: [], annotations: [] });
-  await expect(profileLabel(page, 3)).toBeVisible();
+  await expect(profileLabel(page, 4)).toBeVisible();
   await expect(switchTile(page)).toBeEnabled();
   await expect(history.getByRole('button', { name: 'Undo (0)' })).toBeDisabled();
 });
 
-test('native Save-to-New preserves the exact edited canonical v1 design before opening blank v3', async ({ page }) => {
+test('native Save-to-New preserves the exact edited canonical v1 design before opening blank v4', async ({ page }) => {
   await page.addInitScript(() => {
     let staged = '';
     Object.defineProperty(window, 'showSaveFilePicker', { value: async () => ({ name: 'legacy.circuit.json', createWritable: async () => ({
@@ -127,9 +127,9 @@ test('native Save-to-New preserves the exact edited canonical v1 design before o
   // Independently captured from the protected v1 CLI applying the same single rename to the own v1 example.
   expect(bytes.length).toBe(5540);
   expect(createHash('sha256').update(bytes).digest('hex')).toBe('de71099e47ed1e33f7fbdb6a4d10020189ad246ff3729470b8c0cbc6cda44719');
-  await expect(profileLabel(page, 3)).toBeVisible();
+  await expect(profileLabel(page, 4)).toBeVisible();
   const fresh = await graph(page);
-  expect(fresh).toMatchObject({ ...v3, revision: 0, devices: [] });
+  expect(fresh).toMatchObject({ ...v4, revision: 0, devices: [] });
   expect(fresh.projectId).not.toBe(original.projectId);
   expect(fresh.sheets[0]!.instances).toEqual([]);
 });
@@ -308,7 +308,7 @@ test('390 CSS px: v1 switch search names the guarded New path without offering c
   await reveal(page, 'Find a part');
   await page.getByLabel('Search definitions').fill('switch');
   await expect(switchTile(page)).toHaveCount(0);
-  const guidance = palette(page).getByText(/expanded v3 design/i);
+  const guidance = palette(page).getByText(/expanded v4 design/i);
   await inNarrowViewport(guidance, 'v1 search guidance');
   await expect.soft(guidance).toContainText(/choose New.*replaces.*this tab/i, { timeout: 1_000 });
   await expect.soft(guidance).toContainText(/save or verify a downloaded copy/i, { timeout: 1_000 });
@@ -316,7 +316,7 @@ test('390 CSS px: v1 switch search names the guarded New path without offering c
   await expect.soft(guidance).toContainText(/save, discard, or cancel/i, { timeout: 1_000 });
   await inNarrowViewport(newDesign(page), 'New');
   await chooseReplacement(page, 'Discard', () => newDesign(page).click());
-  await expect(profileLabel(page, 3)).toBeVisible();
+  await expect(profileLabel(page, 4)).toBeVisible();
   await expect(switchTile(page)).toBeEnabled();
 });
 

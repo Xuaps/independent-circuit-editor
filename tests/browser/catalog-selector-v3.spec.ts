@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { blankV2, controllerDefinition, observerDefinition, selectorProfile, selectorScenario, spstWitness } from '../fixtures/catalog-selector-lessons';
+import { tonProfile } from '../fixtures/catalog-ton-lesson';
 import { bind, connect, graph, inspectProject, open, place, reveal, runtimeMenu } from './helpers/authoring';
 
 const controllerName = 'A/B selector (controller)';
@@ -53,7 +54,7 @@ async function renameDevice(page: Page, instanceId: string, deviceId: string, na
 }
 
 for (const version of [1, 2]) {
-  test(`v${version} selector search is passive and guarded New opens a separate v3 without converting the draft`, async ({ page }) => {
+  test(`v${version} selector search is passive and guarded New opens a separate v4 without converting the draft`, async ({ page }) => {
     const bytes = version === 1 ? await readFile('examples/p0/selfhold.circuit.json') : Buffer.from(JSON.stringify(blankV2));
     await open(page);
     await replace(page, 'Discard', () => upload(page, bytes));
@@ -68,9 +69,9 @@ for (const version of [1, 2]) {
       await search.fill(query);
       await expect(tile(page, controllerName)).toHaveCount(0);
       await expect(tile(page, observerName)).toHaveCount(0);
-      const guidance = palette(page).getByText(/expanded v3/i).filter({ visible: true });
+      const guidance = palette(page).getByText(/expanded v4/i).filter({ visible: true });
       expect(await guidance.count(), `${query} gives visible current-profile guidance`).toBe(1);
-      await expect(guidance).toHaveText(/choose New.*Expanded v3.*replaces.*this tab.*without converting.*save or verify a downloaded copy.*download.*not.*confirmation.*save, discard, or cancel/i);
+      await expect(guidance).toHaveText(/choose New.*Expanded v4.*replaces.*this tab.*without converting.*save or verify a downloaded copy.*download.*not.*confirmation.*save, discard, or cancel/i);
       await expect(guidance.getByRole('button')).toHaveCount(0);
     }
     await search.fill('');
@@ -80,10 +81,10 @@ for (const version of [1, 2]) {
     expect(await graph(page)).toEqual(draft);
     await replace(page, 'Discard', () => button(page, 'New').click());
     const fresh = await graph(page);
-    expect(fresh).toMatchObject({ ...selectorProfile, revision: 0, devices: [] });
+    expect(fresh).toMatchObject({ ...tonProfile, revision: 0, devices: [] });
     expect(fresh.projectId).not.toBe(draft.projectId);
     expect(fresh.sheets[0]).toMatchObject({ instances: [], wires: [], junctions: [], annotations: [] });
-    await expect(label(page, v3Label)).toBeVisible();
+    await expect(page.locator('header.project-bar .project-identity')).toContainText(/\bv4\b/i);
     await expect(tile(page, controllerName)).toBeEnabled();
     await expect(tile(page, observerName)).toBeEnabled();
   });
@@ -103,7 +104,9 @@ test('pre-existing v2 recovery retains its exact document, profile and stored by
 
 test('explicitly wired v3 A/B selector binds an unassigned contact, switches known lamps, and reopens design only', async ({ page }) => {
   await open(page);
-  expect(await graph(page), 'a fresh browser design uses the v3 selector profile').toMatchObject(selectorProfile);
+  const blankV3 = { ...blankV2, ...selectorProfile };
+  await replace(page, 'Discard', () => upload(page, Buffer.from(JSON.stringify(blankV3))));
+  expect(await graph(page), 'explicitly opening v3 preserves the selector profile').toEqual(blankV3);
   await expect(label(page, v3Label)).toBeVisible();
   const source = await place(page, 'DC source', 100, 280);
   const controller = await place(page, controllerName, 320, 380);
