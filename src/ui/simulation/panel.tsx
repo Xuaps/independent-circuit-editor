@@ -1,4 +1,4 @@
-import { maintainedSwitchId } from '../../core/catalog';
+import { maintainedSwitchId, selectorControllerId } from '../../core/catalog';
 import { channel, knownBoolean } from './presentation';
 import type { Actuation } from './actuation';
 import type { EditorClient, EditorView } from '../editor/application';
@@ -13,26 +13,34 @@ export function SimulationControls({ client, view, busy, actuation }: { client: 
       <details name="command-menu" className="runtime-menu" onClick={event => { if ((event.target as HTMLElement).closest('button')) event.currentTarget.open = false; }}><summary>Runtime</summary><button onClick={() => { actuation.release(); client.stop(true); }}>Reset runtime</button></details></nav>
   </div>;
 }
-export function SimulationPanel({ client, view, select, actuation, missingDcSource, unassignedRelayContacts }: {
+type UnassignedContact = Readonly<{ id: string; label: string }>;
+export function SimulationPanel({ client, view, select, actuation, missingDcSource, unassignedRelayContacts, unassignedSelectorContacts }: {
   client: EditorClient; view: EditorView; select(ids: string[]): void; actuation: Actuation;
   missingDcSource: boolean;
-  unassignedRelayContacts: readonly { readonly id: string; readonly label: string }[];
+  unassignedRelayContacts: readonly UnassignedContact[];
+  unassignedSelectorContacts: readonly UnassignedContact[];
 }) {
   const active = view.mode !== 'Editing', runtime = view.runtime;
-  const switches = view.design.sheets.flatMap(s => s.instances).filter(i => i.definition.id === maintainedSwitchId);
+  const instances = view.design.sheets.flatMap(s => s.instances);
+  const switches = instances.filter(i => i.definition.id === maintainedSwitchId);
+  const selectors = instances.filter(i => i.definition.id === selectorControllerId);
   const canSet = view.mode === 'Running' || view.mode === 'Paused';
   const pendingBySwitch = new Map<string, { count: number; last: 'ON' | 'OFF' }>();
+  const pendingBySelector = new Map<string, { count: number; last: 'A' | 'B' }>();
   if (view.mode === 'Paused' && runtime) {
     for (const { actions } of runtime.pending) for (const { instanceId, action } of actions) {
-      if (action !== 'setOn' && action !== 'setOff') continue;
-      pendingBySwitch.set(instanceId, { count: (pendingBySwitch.get(instanceId)?.count ?? 0) + 1, last: action === 'setOn' ? 'ON' : 'OFF' });
+      if (action === 'setOn' || action === 'setOff') {
+        pendingBySwitch.set(instanceId, { count: (pendingBySwitch.get(instanceId)?.count ?? 0) + 1, last: action === 'setOn' ? 'ON' : 'OFF' });
+      } else if (action === 'selectA' || action === 'selectB') {
+        pendingBySelector.set(instanceId, { count: (pendingBySelector.get(instanceId)?.count ?? 0) + 1, last: action === 'selectB' ? 'B' : 'A' });
+      }
     }
   }
   return <section className="simulation" aria-label="Simulation" hidden={!active && !runtime}>
     <h2>Simulation — {view.mode}</h2>
     <p data-testid="runtime-clock">Virtual time: {runtime?.timeMs ?? 0} ms</p>
     {client.runtimeError() && <p role="alert">{client.runtimeError()}</p>}
-    {(missingDcSource || unassignedRelayContacts.length > 0) && <section aria-label="Design readiness">
+    {(missingDcSource || unassignedRelayContacts.length > 0 || unassignedSelectorContacts.length > 0) && <section aria-label="Design readiness">
       <h3>Design readiness</h3>
       {missingDcSource && <p>No DC source is placed. Use Stop simulation to unlock editing, then choose DC source in Build and place one.</p>}
       {unassignedRelayContacts.length > 0 && <>
@@ -42,9 +50,13 @@ export function SimulationPanel({ client, view, select, actuation, missingDcSour
           <p>This contact is not bound to a relay device.</p>
         </li>)}</ul>
       </>}
+      {unassignedSelectorContacts.length > 0 && <>
+        <p>Use <strong>Stop simulation</strong> to unlock editing, then select the unassigned contact. In the Selection inspector, choose the intended selector under <strong>Bound device</strong>, then choose <strong>Apply binding</strong>.</p>
+        <ul>{unassignedSelectorContacts.map(({ id, label }) => <li key={id}><button onClick={() => select([id])}>Select {label}</button></li>)}</ul>
+      </>}
     </section>}
 
-    {active && <div aria-label="Momentary controls">{view.design.sheets.flatMap(s => s.instances).filter(i => i.definition.id.startsWith('core.pushbutton.')).map(i => {
+    {active && <div aria-label="Momentary controls">{instances.filter(i => i.definition.id.startsWith('core.pushbutton.')).map(i => {
       const name = view.design.devices.find(d => d.id === i.deviceId)?.name ?? i.id;
       return <button key={i.id} data-actuator={i.id} disabled={view.mode === 'Faulted'} {...actuation.bind<HTMLButtonElement>(i.id, 'panel')}>Hold {name} ({i.definition.id.endsWith('.nc') ? 'NC' : 'NO'})</button>;
     })}</div>}
@@ -60,6 +72,23 @@ export function SimulationPanel({ client, view, select, actuation, missingDcSour
           <p id={statusId} role="status">{name} · Committed: {closed === true ? 'ON (closed)' : closed === false ? 'OFF (open)' : 'unavailable'}</p>
           <button disabled={!canSet} aria-describedby={descriptionIds} onClick={() => client.control({ kind: 'input', instanceId: i.id, action: 'setOn' })}>Set {name} ON</button>
           <button disabled={!canSet} aria-describedby={descriptionIds} onClick={() => client.control({ kind: 'input', instanceId: i.id, action: 'setOff' })}>Set {name} OFF</button>
+          <div id={pendingId} role="status">{pending && <p>Pending: {pending.count === 1 ? pending.last : `${pending.count} commands (last: ${pending.last})`} · Step or Resume to apply</p>}</div>
+        </div>;
+      })}
+    </section>}
+    {active && selectors.length > 0 && <section className="selector-controls" aria-label="A/B selector controls">
+      <h3>A/B selector controls</h3>
+      {selectors.map(i => {
+        const name = view.design.devices.find(d => d.id === i.deviceId)?.name ?? i.id;
+        const selectedB = runtime && knownBoolean(channel(runtime, 'device', i.deviceId, 'selectedB'));
+        const pending = pendingBySelector.get(i.id);
+        const nameId = `selector-name-${i.id}`, positionId = `selector-position-${i.id}`, pendingId = `selector-pending-${i.id}`;
+        const describedBy = `${positionId} ${pendingId}`;
+        return <div key={i.id} role="group" aria-labelledby={nameId}>
+          <h4 id={nameId}>{name}</h4>
+          <p id={positionId} role="status">Committed position: {selectedB === true ? 'B' : selectedB === false ? 'A' : 'unavailable'}</p>
+          <button disabled={!canSet} aria-label={`Select A for ${name}`} aria-describedby={describedBy} onClick={() => client.control({ kind: 'input', instanceId: i.id, action: 'selectA' })}>Select A</button>
+          <button disabled={!canSet} aria-label={`Select B for ${name}`} aria-describedby={describedBy} onClick={() => client.control({ kind: 'input', instanceId: i.id, action: 'selectB' })}>Select B</button>
           <div id={pendingId} role="status">{pending && <p>Pending: {pending.count === 1 ? pending.last : `${pending.count} commands (last: ${pending.last})`} · Step or Resume to apply</p>}</div>
         </div>;
       })}

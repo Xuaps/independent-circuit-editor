@@ -1,6 +1,6 @@
 import { inputContractVersion, validateShapeBounded } from '../../contracts/validation';
 import { validateProject } from '../domain/project';
-import { getDefinition, maintainedSwitchId } from '../catalog';
+import { getDefinition, maintainedSwitchId, selectorContactId, selectorControllerId } from '../catalog';
 import { portPosition, transformPoint } from '../domain/geometry';
 import { diagnostic, snapshot, type Diagnostic, type Operation, type Operations, type Project, type Result } from '../domain/types';
 import { decodeOperations } from '../persistence';
@@ -10,9 +10,12 @@ export type Change = Readonly<{ operationIndex: number; op: Operation['op']; obj
 export type Applied = Readonly<{ project: Project; changes: readonly Change[] }>;
 export function operationsFor(project: Project, operations: readonly Operation[]): Operations {
   const target = { projectId: project.projectId, expectedRevision: project.revision };
-  return snapshot(project.formatVersion === 2
-    ? { format: 'circuit-operations', formatVersion: 2, target: { ...target, modelSet: project.modelSet }, operations }
-    : { format: 'circuit-operations', formatVersion: 1, target, operations });
+  const format = 'circuit-operations';
+  switch (project.formatVersion) {
+    case 1: return snapshot({ format, formatVersion: 1, target, operations });
+    case 2: return snapshot({ format, formatVersion: 2, target: { ...target, modelSet: project.modelSet }, operations });
+    case 3: return snapshot({ format, formatVersion: 3, target: { ...target, modelSet: project.modelSet }, operations });
+  }
 }
 export function validateOperations(input: unknown): Result<Operations> {
   if (typeof input === 'string' || input instanceof Uint8Array) return decodeOperations(input);
@@ -37,7 +40,7 @@ type Mutable<T> = T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> }
 export function applyOperations(project: Project, input: unknown): Result<Applied> {
   const batch = validateOperations(input); if (!batch.ok) return batch;
   const profile = project.modelSet.version;
-  if (batch.value.formatVersion !== inputContractVersion('project', project) || (batch.value.formatVersion === 2 &&
+  if (batch.value.formatVersion !== inputContractVersion('project', project) || (batch.value.formatVersion !== 1 &&
       (batch.value.target.modelSet.id !== project.modelSet.id || batch.value.target.modelSet.version !== profile))) return failure('MODEL_SET_MISMATCH');
   if (batch.value.target.projectId !== project.projectId) return failure('PROJECT_MISMATCH');
   if (batch.value.target.expectedRevision !== project.revision) return failure('REVISION_CONFLICT');
@@ -50,6 +53,7 @@ export function applyOperations(project: Project, input: unknown): Result<Applie
   const terminalKeys = new Map<string, Map<string, number>>(), bounds = new Map<string, number>();
   const endpoints = new Map<string, Map<'from' | 'to', number>>();
   const parametersTouched = new Map<string, number>(), namesTouched = new Map<string, number>(); const changes: Change[] = [];
+  let firstUnsupportedSelector: { id: string; operationIndex: number } | undefined;
   const deviceShape = (device: Project['devices'][number]) => validateShapeBounded('project', { ...project, devices: [device], sheets: project.sheets.map(s => ({ ...s, instances: [], wires: [], junctions: [], annotations: [] })) }, profile).valid;
   const footprint = (instance: Project['sheets'][number]['instances'][number] | undefined) => {
     if (!instance) return undefined;
@@ -93,7 +97,12 @@ export function applyOperations(project: Project, input: unknown): Result<Applie
       case 'device.rename': device!.name = op.name; break;
       case 'device.parameters.replace': Object.assign(device!, { parameters: structuredClone(op.parameters) }); break;
       case 'device.remove': candidate.devices = candidate.devices.filter(d => d.id !== id); break;
-      case 'instance.place': sheet!.instances.push(structuredClone(op.instance) as Mutable<typeof op.instance>); break;
+      case 'instance.place':
+        if (profile < 3 && !firstUnsupportedSelector &&
+            (op.instance.definition.id === selectorControllerId || op.instance.definition.id === selectorContactId)) {
+          firstUnsupportedSelector = { id, operationIndex: n };
+        }
+        sheet!.instances.push(structuredClone(op.instance) as Mutable<typeof op.instance>); break;
       case 'instance.bind': instance!.deviceId = op.deviceId; break;
       case 'instance.transform': instance!.transform = structuredClone(op.transform); break;
       case 'instance.presentation.replace': instance!.label = op.label; instance!.markings = structuredClone(op.markings) as Mutable<typeof op.markings>; break;
@@ -214,6 +223,12 @@ export function applyOperations(project: Project, input: unknown): Result<Applie
       return index === undefined ? d : { ...d, operationIndex: index };
     });
     return snapshot({ ...final, diagnostics });
+  }
+  // Preserve all legacy failures. A successful validation means the unsupported placement was transient.
+  if (firstUnsupportedSelector) {
+    const { id, operationIndex } = firstUnsupportedSelector;
+    const d = diagnostic('UNKNOWN_DEFINITION', [id], 'A/B selector parts require a separate Expanded v3 design');
+    return { ok: false, category: 'invalid-document', diagnostics: [{ ...d, operationIndex }] };
   }
   return { ok: true, value: snapshot({ project: final.value, changes }), diagnostics: [] };
 }

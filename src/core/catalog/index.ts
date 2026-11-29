@@ -1,7 +1,9 @@
 import { limitedMetadata, metadataFor } from '../../contracts/metadata';
 import { freeze, type Device, type DeviceKind, type Point, type ProfileVersion } from '../domain/types';
 export const maintainedSwitchId = 'core.switch.spst';
-export type DefinitionId = typeof maintainedSwitchId | 'core.dc.supply' | 'core.pushbutton.no' | 'core.pushbutton.nc' | 'core.relay.coil' | 'core.relay.contact.no' | 'core.relay.contact.nc' | 'core.lamp';
+export const selectorControllerId = 'core.selector.ab.controller';
+export const selectorContactId = 'core.selector.ab.contact';
+export type DefinitionId = typeof maintainedSwitchId | typeof selectorControllerId | typeof selectorContactId | 'core.dc.supply' | 'core.pushbutton.no' | 'core.pushbutton.nc' | 'core.relay.coil' | 'core.relay.contact.no' | 'core.relay.contact.nc' | 'core.lamp';
 export type Port = Readonly<{ id: string; role: string; anchor: Point; defaultMarking: string }>;
 export type ParameterContract = Readonly<{ owner: 'device'; key: 'nominalVoltageV' | 'color'; unit: 'V' | null; default: 24 | 'amber'; values: readonly (string | number)[]; effect: 'recompile' | 'presentation' }>;
 export type Definition = Readonly<{ id: DefinitionId; version: 1; deviceKind: DeviceKind; role: 'controller' | 'observer'; domain: 'electrical.dc'; ports: readonly Port[]; actions: readonly string[]; observables: Readonly<Record<string, string>>; parameters: readonly ParameterContract[]; instanceParameters: readonly []; designer: Readonly<{ rendererKey: DefinitionId; variants: readonly ['default']; bounds: Readonly<{ min: Point; max: Point }> }>; behavior: Readonly<{ reference: DefinitionId; version: 1; capability: 'ideal-dc-24v'; implementation: 'implemented'; stateOwner: 'device' | 'observe-device' | 'instance' }> }>;
@@ -20,14 +22,17 @@ function enrich(raw: (typeof limitedMetadata.definitions)[number]): Definition {
 export const definitions: readonly Definition[] = freeze(limitedMetadata.definitions.map(enrich));
 const expandedDefinitions: readonly Definition[] = freeze(metadataFor(2).definitions.map(raw =>
   definitions.find(d => d.id === raw.id) ?? enrich(raw)));
+const selectorDefinitions: readonly Definition[] = freeze(metadataFor(3).definitions.map(raw =>
+  expandedDefinitions.find(d => d.id === raw.id) ?? enrich(raw)));
 const byId = new Map(definitions.map(d => [d.id as string, d]));
 const expandedById = new Map(expandedDefinitions.map(d => [d.id as string, d]));
+const selectorById = new Map(selectorDefinitions.map(d => [d.id as string, d]));
 export function definitionsFor(profile: ProfileVersion): readonly Definition[] {
-  return profile === 2 ? expandedDefinitions : profile === 1 ? definitions : [];
+  return profile === 3 ? selectorDefinitions : profile === 2 ? expandedDefinitions : profile === 1 ? definitions : [];
 }
 export function getDefinition(id: string, version = 1, profile: ProfileVersion = 1): Definition | undefined {
   if (version !== 1) return undefined;
-  return profile === 2 ? expandedById.get(id) : profile === 1 ? byId.get(id) : undefined;
+  return profile === 3 ? selectorById.get(id) : profile === 2 ? expandedById.get(id) : profile === 1 ? byId.get(id) : undefined;
 }
 export const profileStatus = limitedMetadata.status;
 /** Complete persisted defaults. Released/nonretentive initialization is a model contract, not extra saved state. */
@@ -35,7 +40,7 @@ export function defaultDevice(id: string, name: string, kind: DeviceKind): Devic
   switch (kind) {
     case 'dcSupply': return freeze({ id, name, kind, parameters: { nominalVoltageV: 24 }, initial: {} });
     case 'lamp': return freeze({ id, name, kind, parameters: { color: 'amber' }, initial: {} });
-    case 'relay': case 'pushButton': case 'maintainedSwitch': return freeze({ id, name, kind, parameters: {}, initial: {} });
+    case 'relay': case 'pushButton': case 'maintainedSwitch': case 'selectorAB': return freeze({ id, name, kind, parameters: {}, initial: {} });
   }
 }
 export const initializationPolicy = freeze({ dcSupply: 'enabled', pushButton: 'released', relay: 'nonretentive-deenergized', lamp: 'derived' } as const);
