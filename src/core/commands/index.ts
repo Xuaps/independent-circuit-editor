@@ -1,6 +1,6 @@
-import { validateShapeBounded } from '../../contracts/validation';
+import { inputContractVersion, validateShapeBounded } from '../../contracts/validation';
 import { validateProject } from '../domain/project';
-import { getDefinition } from '../catalog';
+import { getDefinition, maintainedSwitchId } from '../catalog';
 import { portPosition, transformPoint } from '../domain/geometry';
 import { diagnostic, snapshot, type Diagnostic, type Operation, type Operations, type Project, type Result } from '../domain/types';
 import { decodeOperations } from '../persistence';
@@ -9,12 +9,16 @@ import { isolateData } from '../persistence/json';
 export type Change = Readonly<{ operationIndex: number; op: Operation['op']; objectIds: readonly string[]; changed: boolean }>;
 export type Applied = Readonly<{ project: Project; changes: readonly Change[] }>;
 export function operationsFor(project: Project, operations: readonly Operation[]): Operations {
-  return snapshot({ format: 'circuit-operations', formatVersion: 1, target: { projectId: project.projectId, expectedRevision: project.revision }, operations });
+  const target = { projectId: project.projectId, expectedRevision: project.revision };
+  return snapshot(project.formatVersion === 2
+    ? { format: 'circuit-operations', formatVersion: 2, target: { ...target, modelSet: project.modelSet }, operations }
+    : { format: 'circuit-operations', formatVersion: 1, target, operations });
 }
 export function validateOperations(input: unknown): Result<Operations> {
   if (typeof input === 'string' || input instanceof Uint8Array) return decodeOperations(input);
   const data = isolateData(input); if (!data.ok) return data;
-  if (!validateShapeBounded('operations', data.value).valid) return failure('INVALID_SHAPE', undefined, [], 'unsupported-shape');
+  const version = inputContractVersion('operations', data.value);
+  if (version === undefined || !validateShapeBounded('operations', data.value, version).valid) return failure('INVALID_SHAPE', undefined, [], 'unsupported-shape');
   return { ok: true, value: snapshot(data.value as Operations), diagnostics: [] };
 }
 function failure(code: string, operationIndex?: number, objectIds: readonly string[] = [], category: 'invalid-document' | 'resource-limit' | 'unsupported-shape' = 'invalid-document'): Result<never> {
@@ -32,6 +36,9 @@ type Mutable<T> = T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> }
 /** Ordered local targets must exist; references and route/name/parameter consistency are deferred to the complete candidate. */
 export function applyOperations(project: Project, input: unknown): Result<Applied> {
   const batch = validateOperations(input); if (!batch.ok) return batch;
+  const profile = project.modelSet.version;
+  if (batch.value.formatVersion !== inputContractVersion('project', project) || (batch.value.formatVersion === 2 &&
+      (batch.value.target.modelSet.id !== project.modelSet.id || batch.value.target.modelSet.version !== profile))) return failure('MODEL_SET_MISMATCH');
   if (batch.value.target.projectId !== project.projectId) return failure('PROJECT_MISMATCH');
   if (batch.value.target.expectedRevision !== project.revision) return failure('REVISION_CONFLICT');
   if (project.revision >= Number.MAX_SAFE_INTEGER) return failure('REVISION_OVERFLOW');
@@ -43,18 +50,22 @@ export function applyOperations(project: Project, input: unknown): Result<Applie
   const terminalKeys = new Map<string, Map<string, number>>(), bounds = new Map<string, number>();
   const endpoints = new Map<string, Map<'from' | 'to', number>>();
   const parametersTouched = new Map<string, number>(), namesTouched = new Map<string, number>(); const changes: Change[] = [];
-  const deviceShape = (device: Project['devices'][number]) => validateShapeBounded('project', { ...project, devices: [device], sheets: project.sheets.map(s => ({ ...s, instances: [], wires: [], junctions: [], annotations: [] })) }).valid;
+  const deviceShape = (device: Project['devices'][number]) => validateShapeBounded('project', { ...project, devices: [device], sheets: project.sheets.map(s => ({ ...s, instances: [], wires: [], junctions: [], annotations: [] })) }, profile).valid;
   const footprint = (instance: Project['sheets'][number]['instances'][number] | undefined) => {
     if (!instance) return undefined;
-    const definition = getDefinition(instance.definition.id, instance.definition.version);
+    const definition = getDefinition(instance.definition.id, instance.definition.version, profile);
     if (!definition) return undefined;
     const { min, max } = definition.designer.bounds;
     return contentKey({
       corners: [min, max, { x: min.x, y: max.y }, { x: max.x, y: min.y }].map(p => transformPoint(p, instance.transform)).map(contentKey).sort(),
-      ports: definition.ports.map(p => [p.id, portPosition(instance, p.id)])
+      ports: definition.ports.map(p => [p.id, portPosition(instance, p.id, profile)])
     });
   };
   for (const [n, op] of batch.value.operations.entries()) {
+    if (profile === 1 && op.op === 'instance.place' && op.instance.definition.id === maintainedSwitchId) {
+      const d = diagnostic('UNKNOWN_DEFINITION', [op.instance.id], 'Maintained switches require a separate new expanded v2 design');
+      return { ok: false, category: 'invalid-document', diagnostics: [{ ...d, operationIndex: n }] };
+    }
     const sheet = 'sheetId' in op ? candidate.sheets.find(s => s.id === op.sheetId) : undefined;
     if ('sheetId' in op && !sheet) return failure('MISSING_SHEET', n, [op.sheetId]);
     const id = 'device' in op ? op.device.id : 'instance' in op ? op.instance.id : 'junction' in op ? op.junction.id : 'wire' in op ? op.wire.id : 'annotation' in op ? op.annotation.id : 'deviceId' in op && op.op !== 'instance.bind' ? op.deviceId : 'instanceId' in op ? op.instanceId : 'junctionId' in op ? op.junctionId : 'wireId' in op ? op.wireId : 'annotationId' in op ? op.annotationId : 'sheetId' in op ? op.sheetId : '';
@@ -76,7 +87,7 @@ export function applyOperations(project: Project, input: unknown): Result<Applie
     const oldParameterShape = device && op.op === 'device.parameters.replace' ? deviceShape(device) : true;
     const oldWire = owner?.wires.find(w => w.id === id);
     const oldEndpoints = { from: contentKey(oldWire?.from), to: contentKey(oldWire?.to) };
-    const oldPorts = instance ? getDefinition(instance.definition.id)?.ports.map(p => [p.id, contentKey(portPosition(instance, p.id))] as const) : [];
+    const oldPorts = instance ? getDefinition(instance.definition.id, instance.definition.version, profile)?.ports.map(p => [p.id, contentKey(portPosition(instance, p.id, profile))] as const) : [];
     switch (op.op) {
       case 'device.create': candidate.devices.push(structuredClone(op.device) as Mutable<typeof op.device>); break;
       case 'device.rename': device!.name = op.name; break;
@@ -103,8 +114,8 @@ export function applyOperations(project: Project, input: unknown): Result<Applie
     if (changed && (op.op === 'junction.create' || op.op === 'junction.remove')) junctionGeometry.set(id, n);
     if (op.op === 'instance.transform' || op.op === 'instance.place' || op.op === 'instance.remove') {
       const current = candidate.sheets.flatMap(s => s.instances).find(i => i.id === id);
-      const ports = current ? getDefinition(current.definition.id)?.ports.map(p => p.id) ?? [] : oldPorts?.map(([port]) => port) ?? [];
-      for (const port of ports) if (oldPorts?.find(([key]) => key === port)?.[1] !== (current ? contentKey(portPosition(current, port)) : undefined)) {
+      const ports = current ? getDefinition(current.definition.id, current.definition.version, profile)?.ports.map(p => p.id) ?? [] : oldPorts?.map(([port]) => port) ?? [];
+      for (const port of ports) if (oldPorts?.find(([key]) => key === port)?.[1] !== (current ? contentKey(portPosition(current, port, profile)) : undefined)) {
         if (!portGeometry.has(id)) portGeometry.set(id, new Map());
         portGeometry.get(id)!.set(port, n);
       }
@@ -157,7 +168,7 @@ export function applyOperations(project: Project, input: unknown): Result<Applie
         case 'MISSING_DEVICE': index = latest(bindings.get(id!), removed.get(reference!)); break;
         case 'INCOMPATIBLE_DEVICE': index = latest(bindings.get(id!), created.get(reference!)); break;
         case 'UNKNOWN_TERMINAL_LABEL': {
-          const definition = instance && getDefinition(instance.definition.id, instance.definition.version);
+          const definition = instance && getDefinition(instance.definition.id, instance.definition.version, profile);
           if (instance && definition) index = unanimous(Object.keys(instance.markings.terminalLabels).filter(k => !definition.ports.some(p => p.id === k)).map(k => terminalKeys.get(id!)?.get(k)));
           break;
         }
@@ -179,7 +190,7 @@ export function applyOperations(project: Project, input: unknown): Result<Applie
             for (const side of ['from', 'to'] as const) {
               const end = wire[side];
               const matches = d.code === 'MISSING_JUNCTION' ? end.kind === 'junction' && end.junctionId === reference && !sheet.junctions.some(j => j.id === reference)
-                : end.kind === 'port' && end.instanceId === reference && (d.code === 'MISSING_INSTANCE' ? !sheet.instances.some(i => i.id === reference) : sheet.instances.some(i => i.id === reference && !portPosition(i, end.portId)));
+                : end.kind === 'port' && end.instanceId === reference && (d.code === 'MISSING_INSTANCE' ? !sheet.instances.some(i => i.id === reference) : sheet.instances.some(i => i.id === reference && !portPosition(i, end.portId, profile)));
               if (matches) causes.push(latest(endpoints.get(id!)?.get(side), d.code === 'MISSING_PORT' ? created.get(reference!) : removed.get(reference!)));
             }
             index = unanimous(causes);

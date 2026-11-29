@@ -1,3 +1,5 @@
+import { maintainedSwitchId } from '../../core/catalog';
+import { channel, knownBoolean } from './presentation';
 import type { Actuation } from './actuation';
 import type { EditorClient, EditorView } from '../editor/application';
 export function SimulationControls({ client, view, busy, actuation }: { client: EditorClient; view: EditorView; busy: boolean; actuation: Actuation }) {
@@ -17,6 +19,15 @@ export function SimulationPanel({ client, view, select, actuation, missingDcSour
   unassignedRelayContacts: readonly { readonly id: string; readonly label: string }[];
 }) {
   const active = view.mode !== 'Editing', runtime = view.runtime;
+  const switches = view.design.sheets.flatMap(s => s.instances).filter(i => i.definition.id === maintainedSwitchId);
+  const canSet = view.mode === 'Running' || view.mode === 'Paused';
+  const pendingBySwitch = new Map<string, { count: number; last: 'ON' | 'OFF' }>();
+  if (view.mode === 'Paused' && runtime) {
+    for (const { actions } of runtime.pending) for (const { instanceId, action } of actions) {
+      if (action !== 'setOn' && action !== 'setOff') continue;
+      pendingBySwitch.set(instanceId, { count: (pendingBySwitch.get(instanceId)?.count ?? 0) + 1, last: action === 'setOn' ? 'ON' : 'OFF' });
+    }
+  }
   return <section className="simulation" aria-label="Simulation" hidden={!active && !runtime}>
     <h2>Simulation — {view.mode}</h2>
     <p data-testid="runtime-clock">Virtual time: {runtime?.timeMs ?? 0} ms</p>
@@ -37,6 +48,22 @@ export function SimulationPanel({ client, view, select, actuation, missingDcSour
       const name = view.design.devices.find(d => d.id === i.deviceId)?.name ?? i.id;
       return <button key={i.id} data-actuator={i.id} disabled={view.mode === 'Faulted'} {...actuation.bind<HTMLButtonElement>(i.id, 'panel')}>Hold {name} ({i.definition.id.endsWith('.nc') ? 'NC' : 'NO'})</button>;
     })}</div>}
+    {active && switches.length > 0 && <section className="maintained-controls" aria-label="Maintained switch controls">
+      <h3>Maintained switch controls</h3>
+      {switches.map(i => {
+        const name = view.design.devices.find(d => d.id === i.deviceId)?.name ?? i.id;
+        const closed = runtime && knownBoolean(channel(runtime, 'instance', i.id, 'closed'));
+        const pending = pendingBySwitch.get(i.id);
+        const statusId = `maintained-state-${i.id}`, pendingId = `maintained-pending-${i.id}`;
+        const descriptionIds = `${statusId} ${pendingId}`;
+        return <div key={i.id}>
+          <p id={statusId} role="status">{name} · Committed: {closed === true ? 'ON (closed)' : closed === false ? 'OFF (open)' : 'unavailable'}</p>
+          <button disabled={!canSet} aria-describedby={descriptionIds} onClick={() => client.control({ kind: 'input', instanceId: i.id, action: 'setOn' })}>Set {name} ON</button>
+          <button disabled={!canSet} aria-describedby={descriptionIds} onClick={() => client.control({ kind: 'input', instanceId: i.id, action: 'setOff' })}>Set {name} OFF</button>
+          <div id={pendingId} role="status">{pending && <p>Pending: {pending.count === 1 ? pending.last : `${pending.count} commands (last: ${pending.last})`} · Step or Resume to apply</p>}</div>
+        </div>;
+      })}
+    </section>}
     {runtime && <>
       <details className="runtime-details"><summary>Live values and electrical details</summary>
       <p>Outcome: {runtime.status}; {runtime.complete ? 'core committed outcome' : 'incomplete / last acknowledged history'}. Potential cues: positive (+), return (−), floating (?). NOT current.</p>

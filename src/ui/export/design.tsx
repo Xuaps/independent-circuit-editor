@@ -38,13 +38,13 @@ export interface SceneInteraction {
 export function DesignScene({ project, interaction = {}, positions = {} }: { project: Project; interaction?: SceneInteraction; positions?: Readonly<Record<string, Point>> }) {
   const s = project.sheets[0]!;
   return <g color="#182632" fill="currentColor" fontFamily="sans-serif" fontSize="14">
-    {[...s.wires].sort((a, b) => a.id.localeCompare(b.id)).map(w => { const drawing = <><polyline points={wirePoints(s, w)?.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke="currentColor" strokeWidth="3"/>{[w.from, w.to].map((e, n) => e.kind === 'dangling' && <rect key={n} x={e.position.x - 4} y={e.position.y - 4} width="8" height="8" fill="white" stroke="currentColor"/>)}</>; return <g key={w.id}>{interaction.wire ? interaction.wire(w, drawing) : drawing}</g>; })}
+    {[...s.wires].sort((a, b) => a.id.localeCompare(b.id)).map(w => { const drawing = <><polyline points={wirePoints(s, w, project.modelSet.version)?.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke="currentColor" strokeWidth="3"/>{[w.from, w.to].map((e, n) => e.kind === 'dangling' && <rect key={n} x={e.position.x - 4} y={e.position.y - 4} width="8" height="8" fill="white" stroke="currentColor"/>)}</>; return <g key={w.id}>{interaction.wire ? interaction.wire(w, drawing) : drawing}</g>; })}
     {[...s.instances].sort((a, b) => a.id.localeCompare(b.id)).map(original => {
       const position = previewPosition(positions, original.id);
       const i = position ? { ...original, transform: { ...original.transform, position } } : original;
-      const body = <Glyph instance={i}/>;
-      return <g key={i.id}><g transform={`translate(${i.transform.position.x} ${i.transform.position.y}) rotate(${i.transform.rotation}) scale(${i.transform.mirrorX ? -1 : 1} 1)`}>{interaction.symbol ? interaction.symbol(original, body) : body}</g><DesignMarkings project={project} instance={i}/>{getDefinition(i.definition.id)!.ports.map(p => {
-        const a = portPosition(i, p.id)!;
+      const body = <Glyph instance={i} profile={project.modelSet.version}/>;
+      return <g key={i.id}><g transform={`translate(${i.transform.position.x} ${i.transform.position.y}) rotate(${i.transform.rotation}) scale(${i.transform.mirrorX ? -1 : 1} 1)`}>{interaction.symbol ? interaction.symbol(original, body) : body}</g><DesignMarkings project={project} instance={i}/>{getDefinition(i.definition.id, i.definition.version, project.modelSet.version)!.ports.map(p => {
+        const a = portPosition(i, p.id, project.modelSet.version)!;
         const drawing = <><circle data-port={interaction.port ? `${i.id}/${p.id}` : undefined} cx={a.x} cy={a.y} r="6" fill="white" stroke="currentColor" strokeWidth="2"/>{i.markings.showTerminals && <text x={a.x + (a.x < i.transform.position.x ? -10 : 10)} y={a.y - 10} textAnchor={a.x < i.transform.position.x ? 'end' : 'start'} fontSize="12">{presentationText(Object.hasOwn(i.markings.terminalLabels, p.id) ? i.markings.terminalLabels[p.id]! : p.defaultMarking)}</text>}</>;
         return <g key={p.id}>{interaction.port ? interaction.port(original, p.id, drawing) : drawing}</g>;
       })}</g>;

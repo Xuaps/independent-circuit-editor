@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "modelSet": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "const": "core.dc"
+        },
+        "version": {
+          "const": 2
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "projectIdentity": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+        },
+        "revision": {
+          "$ref": "urn:circuit-editor:schema:common:1#/$defs/revision"
+        },
+        "modelSet": {
+          "$ref": "urn:circuit-editor:schema:common:2#/$defs/modelSet"
+        }
+      },
+      "required": [
+        "projectId",
+        "revision",
+        "modelSet"
+      ],
+      "additionalProperties": false
+    },
+    "device": {
+      "oneOf": [
+        {
+          "$ref": "urn:circuit-editor:schema:common:1#/$defs/device"
+        },
+        {
+          "$ref": "#/$defs/device_maintainedSwitch"
+        }
+      ]
+    },
+    "device_maintainedSwitch": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$"
+        },
+        "kind": {
+          "const": "maintainedSwitch"
+        },
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        },
+        "initial": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "parameters",
+        "initial"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$id": "urn:circuit-editor:schema:common:2"
+}

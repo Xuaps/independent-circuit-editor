@@ -1,8 +1,8 @@
-import { validateShapeBounded } from '../../contracts/validation';
+import { inputContractVersion, validateShapeBounded } from '../../contracts/validation';
 import { getDefinition } from '../catalog';
 import { budgets, isolateData, type Limits } from '../persistence/json';
 import { boundedPoint, orthogonalSegment, portPosition, transformPoint } from './geometry';
-import { diagnostic, freeze, snapshot, type Device, type Diagnostic, type Endpoint, type Instance, type Project, type Result, type Sheet } from './types';
+import { diagnostic, freeze, snapshot, type Device, type Diagnostic, type Endpoint, type Instance, type ProfileVersion, type Project, type Result, type Sheet } from './types';
 function ordered(items: readonly Diagnostic[]): readonly Diagnostic[] {
   return freeze([...items].sort((a, b) => compare(a.code, b.code) || compare(a.objectIds.join('\0'), b.objectIds.join('\0')) || compare(a.message, b.message)));
 }
@@ -56,7 +56,7 @@ export function documentDiagnostics(project: Project, lower: Partial<Limits> = {
     const junctions = new Map([...sheet.junctions].sort((a, b) => compare(a.id, b.id) || compare(JSON.stringify(a), JSON.stringify(b))).map(j => [j.id, j]));
     for (const instance of sortedInstances) {
       id(instance.id);
-      const definition = getDefinition(instance.definition.id, instance.definition.version);
+      const definition = getDefinition(instance.definition.id, instance.definition.version, project.modelSet.version);
       if (!definition) { errors.push(diagnostic('UNKNOWN_DEFINITION', [instance.id])); continue; }
       if (instance.deviceId !== null) {
         const device = devices.get(instance.deviceId);
@@ -68,7 +68,7 @@ export function documentDiagnostics(project: Project, lower: Partial<Limits> = {
       const corners = [min, max, { x: min.x, y: max.y }, { x: max.x, y: min.y }];
       if (corners.some(p => !boundedPoint(transformPoint(p, instance.transform)))) errors.push(diagnostic('COORDINATE_BOUNDS', [instance.id], 'Derived symbol bounds exceed coordinate ceiling'));
       for (const port of definition.ports) {
-        const point = portPosition(instance, port.id);
+        const point = portPosition(instance, port.id, project.modelSet.version);
         if (point && !boundedPoint(point)) errors.push(diagnostic('COORDINATE_BOUNDS', [instance.id], `Derived port out of bounds: ${port.id}`));
       }
     }
@@ -83,7 +83,7 @@ export function documentDiagnostics(project: Project, lower: Partial<Limits> = {
       }
       const instance = instances.get(endpoint.instanceId);
       if (!instance) { errors.push(diagnostic('MISSING_INSTANCE', [wireId, endpoint.instanceId])); return; }
-      const point = portPosition(instance, endpoint.portId);
+      const point = portPosition(instance, endpoint.portId, project.modelSet.version);
       if (!point) errors.push(diagnostic('MISSING_PORT', [wireId, instance.id], `Unknown port: ${endpoint.portId}`));
       return point;
     }
@@ -109,8 +109,8 @@ export function validateProject(input: unknown, lower: Partial<Limits> = {}): Re
 }
 /** Internal codec entry: parser already enforced resource and Unicode bounds. */
 export function projectFromDecoded(data: unknown, lower: Partial<Limits> = {}): Result<Project> {
-  const shape = validateShapeBounded('project', data);
-  if (!shape.valid) return { ok: false, category: 'unsupported-shape', diagnostics: [diagnostic('INVALID_SHAPE', [], 'Unsupported project structure or version')] };
+  const version = inputContractVersion('project', data);
+  if (version === undefined || !validateShapeBounded('project', data, version).valid) return { ok: false, category: 'unsupported-shape', diagnostics: [diagnostic('INVALID_SHAPE', [], 'Unsupported project structure or version')] };
   const project = data as Project;
   const diagnostics = documentDiagnostics(project, lower);
   if (diagnostics.length) return { ok: false, category: diagnostics.some(d => d.code === 'RESOURCE_LIMIT') ? 'resource-limit' : 'invalid-document', diagnostics };
@@ -123,7 +123,7 @@ export function runReadiness(project: Project): readonly Diagnostic[] {
   const owners = new Map<string, Instance[]>(); let sources = 0;
   const used = new Set<string>();
   for (const sheet of project.sheets) for (const instance of sheet.instances) {
-    const definition = getDefinition(instance.definition.id, instance.definition.version)!;
+    const definition = getDefinition(instance.definition.id, instance.definition.version, project.modelSet.version)!;
     if (instance.deviceId === null) { errors.push(diagnostic('UNBOUND_INSTANCE', [instance.id])); continue; }
     used.add(instance.deviceId);
     if (definition.role === 'controller') {
@@ -139,6 +139,6 @@ export function runReadiness(project: Project): readonly Diagnostic[] {
   return ordered(errors);
 }
 /** Caller owns identity generation; no random/time/host state. */
-export function createProject(projectId: string, sheetId: string, title = ''): Result<Project> {
-  return validateProject({ format: 'circuit-project', formatVersion: 1, projectId, revision: 0, modelSet: { id: 'core.dc', version: 1 }, title, devices: [], sheets: [{ id: sheetId, name: 'Sheet 1', page: { width: 1000, height: 800, unit: 'du' }, instances: [], junctions: [], wires: [], annotations: [] }] });
+export function createProject(projectId: string, sheetId: string, title = '', version: ProfileVersion = 1): Result<Project> {
+  return validateProject({ format: 'circuit-project', formatVersion: version, projectId, revision: 0, modelSet: { id: 'core.dc', version }, title, devices: [], sheets: [{ id: sheetId, name: 'Sheet 1', page: { width: 1000, height: 800, unit: 'du' }, instances: [], junctions: [], wires: [], annotations: [] }] });
 }

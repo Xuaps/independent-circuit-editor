@@ -6,11 +6,19 @@ import operations from '../../design/contracts/v1/operations.schema.json';
 import scenario from '../../design/contracts/v1/scenario.schema.json';
 import profile from '../../design/contracts/v1/profile.schema.json';
 import response from '../../design/contracts/v1/response.schema.json';
+import commonV2 from '../../design/contracts/v2/common.schema.json';
+import projectV2 from '../../design/contracts/v2/project.schema.json';
+import operationsV2 from '../../design/contracts/v2/operations.schema.json';
+import scenarioV2 from '../../design/contracts/v2/scenario.schema.json';
+import profileV2 from '../../design/contracts/v2/profile.schema.json';
+import responseV2 from '../../design/contracts/v2/response.schema.json';
 import hostError from './host-error.schema.json';
 
 // common is a definition container, not a constrained input document.
 const schemas = { project, operations, scenario, profile, response, hostError };
+const schemasV2 = { project: projectV2, operations: operationsV2, scenario: scenarioV2, profile: profileV2, response: responseV2 };
 export type ContractKind = keyof typeof schemas;
+export type ContractVersion = 1 | 2;
 // A shape-validation token, NOT a complete domain interface. T02 owns domain
 // types and hostile-input decoding. Callers must not cast this into a model.
 declare const validatedShape: unique symbol;
@@ -24,13 +32,17 @@ const ajv = new Ajv2020({
   validateFormats: false, coerceTypes: false, useDefaults: false, removeAdditional: false,
   // No loadSchema/compileAsync: unknown refs fail locally, never fetch.
 });
-ajv.addSchema(common);
-for (const schema of Object.values(schemas)) ajv.addSchema(schema);
-const validators = Object.fromEntries(Object.entries(schemas).map(([kind, schema]) => {
-  const validator = ajv.getSchema(schema.$id);
-  if (!validator) throw new Error(`Unregistered contract: ${kind}`);
-  return [kind, validator];
-})) as Record<ContractKind, ValidateFunction>;
+function register<S extends Record<string, { $id: string }>>(registry: Ajv2020, contracts: S): Record<keyof S, ValidateFunction> {
+  for (const schema of Object.values(contracts)) registry.addSchema(schema);
+  return Object.fromEntries(Object.entries(contracts).map(([kind, schema]) => {
+    const validator = registry.getSchema(schema.$id);
+    if (!validator) throw new Error(`Unregistered contract: ${kind}`);
+    return [kind, validator];
+  })) as Record<keyof S, ValidateFunction>;
+}
+ajv.addSchema(common).addSchema(commonV2);
+const validators = register(ajv, schemas);
+const validatorsV2 = register(ajv, schemasV2);
 
 export function validateCommonValue(kind: 'observableValue' | 'diagnostic', data: unknown): { valid: boolean; errors: readonly ErrorObject[] } {
   const validator = ajv.getSchema(`${common.$id}#/$defs/${kind}`);
@@ -40,10 +52,11 @@ export function validateCommonValue(kind: 'observableValue' | 'diagnostic', data
 }
 
 /** Already-decoded bounded data only. No parsing, cloning or semantic validation. */
-export function validateShape<K extends ContractKind>(kind: K, data: unknown): ShapeResult<K> {
+export function validateShape<K extends ContractKind>(kind: K, data: unknown, version: ContractVersion = 1): ShapeResult<K> {
   // Reject unsupported kinds at runtime too (JavaScript/unchecked callers).
-  if (!Object.hasOwn(validators, kind)) throw new TypeError(`Unsupported input contract: ${kind}`);
-  const validator = validators[kind];
+  const available: Partial<Record<ContractKind, ValidateFunction>> = version === 1 ? validators : version === 2 ? validatorsV2 : {};
+  if (!Object.hasOwn(available, kind)) throw new TypeError(`Unsupported input contract: ${kind}`);
+  const validator = available[kind]!;
   if (validator(data)) return { valid: true, data: data as ValidatedShape<K>, errors: [] };
   // Ajv replaces errors on each call; retain an independent diagnostic receipt.
   return { valid: false, errors: structuredClone(validator.errors ?? []) };
@@ -62,20 +75,32 @@ const boundedAjv = new Ajv2020({
   messages: false, verbose: false, validateFormats: false,
   coerceTypes: false, useDefaults: false, removeAdditional: false,
 });
-boundedAjv.addSchema(common);
-for (const kind of ['project', 'operations', 'scenario'] as const) boundedAjv.addSchema(schemas[kind]);
-const boundedValidators = Object.fromEntries((['project', 'operations', 'scenario'] as const).map(kind => {
-  const validator = boundedAjv.getSchema(schemas[kind].$id);
-  if (!validator) throw new Error(`Unregistered bounded contract: ${kind}`);
-  return [kind, validator];
-})) as Record<BoundedContractKind, ValidateFunction>;
+boundedAjv.addSchema(common).addSchema(commonV2);
+const boundedValidators = register(boundedAjv, { project, operations, scenario });
+const boundedValidatorsV2 = register(boundedAjv, { project: projectV2, operations: operationsV2, scenario: scenarioV2 });
 /** errorCount is a scalar audit receipt, not exhaustive diagnostics. No clone/cast. */
-export function validateShapeBounded(kind: BoundedContractKind, data: unknown): { readonly valid: boolean; readonly errorCount: number } {
-  if (!Object.hasOwn(boundedValidators, kind)) throw new TypeError(`Unsupported bounded contract: ${kind}`);
-  const validator = boundedValidators[kind];
+export function validateShapeBounded(kind: BoundedContractKind, data: unknown, version: ContractVersion = 1): { readonly valid: boolean; readonly errorCount: number } {
+  const available = version === 1 ? boundedValidators : version === 2 ? boundedValidatorsV2 : {} as Partial<typeof boundedValidators>;
+  if (!Object.hasOwn(available, kind)) throw new TypeError(`Unsupported bounded contract: ${kind}`);
+  const validator = available[kind]!;
   const valid = validator(data) === true;
   const errorCount = validator.errors?.length ?? 0;
   // Do not retain invalid input's paths/params across calls.
   validator.errors = null;
   return { valid, errorCount };
+}
+
+function field(value: unknown, key: string): unknown {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) && Object.hasOwn(value, key)
+    ? (value as Record<string, unknown>)[key] : undefined;
+}
+/** Discriminate already-isolated, bounded input before schema validation. A mixed or unknown identity never selects a schema. */
+export function inputContractVersion(kind: BoundedContractKind, value: unknown): ContractVersion | undefined {
+  if (field(value, 'format') !== `circuit-${kind}`) return undefined;
+  const version = field(value, 'formatVersion');
+  if (version !== 1 && version !== 2) return undefined;
+  const holder = kind === 'project' ? value : field(value, 'target');
+  const modelSet = field(holder, 'modelSet');
+  if (kind === 'operations' && version === 1) return modelSet === undefined ? 1 : undefined;
+  return field(modelSet, 'id') === 'core.dc' && field(modelSet, 'version') === version ? version : undefined;
 }

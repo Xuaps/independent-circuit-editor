@@ -3,13 +3,14 @@ export type Empty = Readonly<Record<string, never>>;
 export type Scalar = string | number | boolean | null;
 export type Point = Readonly<{ x: number; y: number }>;
 export type Transform = Readonly<{ position: Point; rotation: 0 | 90 | 180 | 270; mirrorX: boolean }>;
-export type DeviceKind = 'dcSupply' | 'pushButton' | 'relay' | 'lamp';
+export type DeviceKind = Device['kind'];
 export type LampColor = 'amber' | 'green' | 'red' | 'blue' | 'white';
 type DeviceBase = { readonly id: string; readonly name: string; readonly initial: Empty };
-export type Device = DeviceBase & (
+type DeviceV1 = DeviceBase & (
   | { readonly kind: 'dcSupply'; readonly parameters: Readonly<{ nominalVoltageV: 24 }> }
   | { readonly kind: 'pushButton' | 'relay'; readonly parameters: Empty }
   | { readonly kind: 'lamp'; readonly parameters: Readonly<{ color: LampColor }> });
+export type Device = DeviceV1 | (DeviceBase & Readonly<{ kind: 'maintainedSwitch'; parameters: Empty }>);
 export type Markings = Readonly<{ showDeviceName: boolean; showLabel: boolean; showTerminals: boolean; terminalLabels: Readonly<Record<string, string>> }>;
 export type Instance = Readonly<{ id: string; definition: Readonly<{ id: string; version: 1 }>; variant: 'default'; deviceId: string | null; parameters: Empty; transform: Transform; label: string; markings: Markings }>;
 export type Junction = Readonly<{ id: string; position: Point }>;
@@ -18,8 +19,11 @@ export type Wire = Readonly<{ id: string; from: Endpoint; to: Endpoint; waypoint
 export type Annotation = Readonly<{ id: string; position: Point; text: string }>;
 export type Page = Readonly<{ width: number; height: number; unit: 'du' }>;
 export type Sheet = Readonly<{ id: string; name: string; page: Page; instances: readonly Instance[]; junctions: readonly Junction[]; wires: readonly Wire[]; annotations: readonly Annotation[] }>;
-export type ModelSet = Readonly<{ id: 'core.dc'; version: 1 }>;
-export type Project = Readonly<{ format: 'circuit-project'; formatVersion: 1; projectId: string; revision: number; modelSet: ModelSet; title: string; devices: readonly Device[]; sheets: readonly Sheet[] }>;
+export type ProfileVersion = 1 | 2;
+export type ModelSet<V extends ProfileVersion = ProfileVersion> = Readonly<{ id: 'core.dc'; version: V }>;
+export type Project = Readonly<{ format: 'circuit-project'; projectId: string; revision: number; title: string; devices: readonly Device[]; sheets: readonly Sheet[] }> & (
+  | Readonly<{ formatVersion: 1; modelSet: ModelSet<1> }>
+  | Readonly<{ formatVersion: 2; modelSet: ModelSet<2> }>);
 export type Operation =
  | Readonly<{ op: 'device.create'; device: Device }>
  | Readonly<{ op: 'device.rename'; deviceId: string; name: string }>
@@ -38,11 +42,14 @@ export type Operation =
  | Readonly<{ op: 'annotation.add'; sheetId: string; annotation: Annotation }>
  | Readonly<{ op: 'annotation.remove'; annotationId: string }>
  | Readonly<{ op: 'page.replace'; sheetId: string; page: Page }>;
-export type Operations = Readonly<{ format: 'circuit-operations'; formatVersion: 1; target: Readonly<{ projectId: string; expectedRevision: number }>; operations: readonly Operation[] }>;
+type OperationTarget = Readonly<{ projectId: string; expectedRevision: number }>;
+export type Operations = Readonly<{ format: 'circuit-operations'; operations: readonly Operation[] }> & (
+  | Readonly<{ formatVersion: 1; target: OperationTarget }>
+  | Readonly<{ formatVersion: 2; target: OperationTarget & Readonly<{ modelSet: ModelSet<2> }> }>);
 export type ObservableValue = Readonly<{ quality: 'known'; value: Scalar }> | Readonly<{ quality: 'unknown' | 'unsupported' | 'faulted'; code: string }>;
 export type ProbeTarget = Readonly<{ kind: 'device' | 'instance'; id: string }>;
 export type Probe = Readonly<{ atMs: number; target: ProbeTarget; observable: string }>;
-export type Scenario = Readonly<{ format: 'circuit-scenario'; formatVersion: 1; target: Readonly<{ projectId: string; revision: number; modelSet: ModelSet }>; untilMs: number; limits: Readonly<{ maxEvents: number; maxDeltaCycles: number; maxTraceEntries: number }>; inputs: readonly Readonly<{ atMs: number; sequence: number; actions: readonly Readonly<{ instanceId: string; action: string; payload: Empty }>[] }>[]; probes: readonly Probe[]; expect?: Readonly<{ outcome: Readonly<{ stage: 'run'; status: 'completed' }> | Readonly<{ stage: 'run'; status: 'faulted'; code: string }> | Readonly<{ stage: 'validation'; status: 'rejected'; code: string }>; observations: readonly (Probe & Readonly<{ expected: ObservableValue }>)[] }> }>;
+export type Scenario = Readonly<{ format: 'circuit-scenario'; formatVersion: ProfileVersion; target: Readonly<{ projectId: string; revision: number; modelSet: ModelSet }>; untilMs: number; limits: Readonly<{ maxEvents: number; maxDeltaCycles: number; maxTraceEntries: number }>; inputs: readonly Readonly<{ atMs: number; sequence: number; actions: readonly Readonly<{ instanceId: string; action: string; payload: Empty }>[] }>[]; probes: readonly Probe[]; expect?: Readonly<{ outcome: Readonly<{ stage: 'run'; status: 'completed' }> | Readonly<{ stage: 'run'; status: 'faulted'; code: string }> | Readonly<{ stage: 'validation'; status: 'rejected'; code: string }>; observations: readonly (Probe & Readonly<{ expected: ObservableValue }>)[] }> }>;
 /** Fixed wire diagnostic; internal locators never get smuggled into this shape. */
 export type Diagnostic = Readonly<{ severity: 'error' | 'warning' | 'info'; code: string; message: string; objectIds: readonly string[]; atMs?: number; operationIndex?: number }>;
 export type FailureCategory = 'malformed' | 'unsupported-shape' | 'invalid-document' | 'resource-limit';

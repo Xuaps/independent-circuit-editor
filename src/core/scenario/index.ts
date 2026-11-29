@@ -1,4 +1,5 @@
-import { limitedMetadata } from '../../contracts/metadata';
+import { deviceObservablesFor } from '../../contracts/metadata';
+import type { ContractVersion } from '../../contracts/validation';
 import { getDefinition } from '../catalog';
 import { validateProject } from '../domain/project';
 import { diagnostic, snapshot, type Diagnostic, type Probe, type Project, type Result, type Scenario } from '../domain/types';
@@ -12,17 +13,17 @@ export type RunReport = Readonly<{
   trace: Readonly<{ complete: boolean; entries: readonly Frame[] }>;
   diagnostics: readonly Diagnostic[];
 }>;
-export function validateScenario(project: Project, input: unknown): Result<Scenario> {
+export function validateScenario(project: Project, input: unknown, expectedVersion?: ContractVersion): Result<Scenario> {
   let decoded: Result<Scenario>;
-  if (typeof input === 'string' || input instanceof Uint8Array) decoded = decodeScenario(input);
+  if (typeof input === 'string' || input instanceof Uint8Array) decoded = decodeScenario(input, {}, expectedVersion);
   else {
     const isolated = isolateData(input); if (!isolated.ok) return isolated;
-    decoded = decodeScenario(JSON.stringify(isolated.value));
+    decoded = decodeScenario(JSON.stringify(isolated.value), {}, expectedVersion);
   }
   if (!decoded.ok) return decoded;
   const s = decoded.value;
   const fail = (code: string): Result<Scenario> => ({ ok: false, category: 'invalid-document', diagnostics: [diagnostic(code)] });
-  if (s.target.projectId !== project.projectId || s.target.revision !== project.revision || s.target.modelSet.id !== project.modelSet.id || s.target.modelSet.version !== project.modelSet.version) return fail('SCENARIO_TARGET');
+  if (s.formatVersion !== project.formatVersion || s.target.projectId !== project.projectId || s.target.revision !== project.revision || s.target.modelSet.id !== project.modelSet.id || s.target.modelSet.version !== project.modelSet.version) return fail('SCENARIO_TARGET');
   const instances = new Map(project.sheets.flatMap(sh => sh.instances).map(i => [i.id, i]));
   const devices = new Map(project.devices.map(d => [d.id, d]));
   let time = 0, sequence = 0;
@@ -31,7 +32,7 @@ export function validateScenario(project: Project, input: unknown): Result<Scena
     time = t.atMs; sequence = t.sequence;
     const seen = new Set<string>();
     for (const a of t.actions) {
-      const instance = instances.get(a.instanceId), def = instance && getDefinition(instance.definition.id, instance.definition.version);
+      const instance = instances.get(a.instanceId), def = instance && getDefinition(instance.definition.id, instance.definition.version, project.modelSet.version);
       if (!def || !def.actions.includes(a.action) || seen.has(a.instanceId)) return fail('INVALID_ACTION');
       seen.add(a.instanceId);
     }
@@ -45,10 +46,10 @@ export function validateScenario(project: Project, input: unknown): Result<Scena
   function probeType(probe: Probe): 'boolean' | undefined {
     if (probe.target.kind === 'device') {
       const device = devices.get(probe.target.id);
-      return declaredType(device ? limitedMetadata.deviceObservables[device.kind] : undefined, probe.observable);
+      return declaredType(device ? deviceObservablesFor(project.modelSet.version, device.kind) : undefined, probe.observable);
     }
     const i = instances.get(probe.target.id);
-    return declaredType(i ? getDefinition(i.definition.id, i.definition.version)?.observables : undefined, probe.observable);
+    return declaredType(i ? getDefinition(i.definition.id, i.definition.version, project.modelSet.version)?.observables : undefined, probe.observable);
   }
   for (const probe of [...s.probes, ...(s.expect?.observations ?? [])]) {
     const type = probeType(probe);
@@ -59,9 +60,9 @@ export function validateScenario(project: Project, input: unknown): Result<Scena
 }
 /** Streams <=10000 inputs one at a time, never into the 1024 online queue.
  * A drive unit is one bounded settling transaction, not one millisecond. */
-export function createScenarioRun(projectInput: unknown, scenarioInput: unknown, runId: string, lower: Partial<RuntimeLimits> = {}) {
+export function createScenarioRun(projectInput: unknown, scenarioInput: unknown, runId: string, lower: Partial<RuntimeLimits> = {}, expectedVersion?: ContractVersion) {
   const project = validateProject(projectInput); if (!project.ok) return project;
-  const scenario = validateScenario(project.value, scenarioInput); if (!scenario.ok) return scenario;
+  const scenario = validateScenario(project.value, scenarioInput, expectedVersion); if (!scenario.ok) return scenario;
   const s = scenario.value;
   if (!runtimeLimits(lower)) return { ok: false as const, category: 'invalid-document' as const, diagnostics: [diagnostic('INVALID_RUNTIME_OPTIONS')] };
   const engineResult = createEngine(project.value, runId, { ...lower,

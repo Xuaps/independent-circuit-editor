@@ -21,11 +21,11 @@ export function planTransforms(project: Project, transforms: Readonly<Record<str
   if (!selected.size) return fail();
   const sheet = project.sheets[0]!;
   for (const id of selected) { if (!sheet.instances.some(i => i.id === id)) return fail('MISSING_TARGET'); ops.push({ op: 'instance.transform', instanceId: id, transform: transforms[id]! }); }
-  const checked = validateOperations({ format: 'circuit-operations', formatVersion: 1, target: { projectId: project.projectId, expectedRevision: project.revision }, operations: ops });
+  const checked = validateOperations(operationsFor(project, ops));
   if (!checked.ok) return checked;
   const moved = { ...sheet, instances: sheet.instances.map(i => selected.has(i.id) ? { ...i, transform: transforms[i.id]! } : i) };
   for (const wire of sheet.wires) if ([wire.from, wire.to].some(e => e.kind === 'port' && selected.has(e.instanceId))) {
-    const a = endpointPosition(moved, wire.from), b = endpointPosition(moved, wire.to); if (!a || !b) return fail();
+    const a = endpointPosition(moved, wire.from, project.modelSet.version), b = endpointPosition(moved, wire.to, project.modelSet.version); if (!a || !b) return fail();
     const waypoints = route(a, b); if (!waypoints) return fail('DEGENERATE_ROUTE');
     ops.push({ op: 'wire.replace', wireId: wire.id, from: wire.from, to: wire.to, waypoints });
   }
@@ -40,7 +40,7 @@ export function planCopy(project: Project, selection: readonly string[], options
   const name = (old: string) => Object.hasOwn(options.deviceNames, old) ? options.deviceNames[old] : undefined;
   if (selection.some(old => !id(old))) return fail('MISSING_COPY_ID');
   const translate = (p: Point): Point => ({ x: p.x + options.offset.x, y: p.y + options.offset.y });
-  const devices = new Set(sheet.instances.filter(i => chosen.has(i.id) && getDefinition(i.definition.id)?.role === 'controller' && i.deviceId !== null).map(i => i.deviceId!));
+  const devices = new Set(sheet.instances.filter(i => chosen.has(i.id) && getDefinition(i.definition.id, i.definition.version, project.modelSet.version)?.role === 'controller' && i.deviceId !== null).map(i => i.deviceId!));
   for (const old of devices) {
     const device = project.devices.find(d => d.id === old)!;
     if (!id(old) || !name(old)) return fail('MISSING_COPY_DEVICE');
@@ -51,7 +51,7 @@ export function planCopy(project: Project, selection: readonly string[], options
   function end(e: Endpoint): Endpoint | undefined {
     if (e.kind === 'port' && chosen.has(e.instanceId)) return { ...e, instanceId: id(e.instanceId)! };
     if (e.kind === 'junction' && chosen.has(e.junctionId)) return { ...e, junctionId: id(e.junctionId)! };
-    const position = endpointPosition(sheet, e); return position ? { kind: 'dangling', position: translate(position) } : undefined;
+    const position = endpointPosition(sheet, e, project.modelSet.version); return position ? { kind: 'dangling', position: translate(position) } : undefined;
   }
   for (const w of sheet.wires) if (chosen.has(w.id)) {
     const from = end(w.from), to = end(w.to); if (!from || !to) return fail();
@@ -62,7 +62,7 @@ export function planCopy(project: Project, selection: readonly string[], options
 /** Split only at an explicit interior point on the chosen wire; unrelated crossings are untouched. */
 export function planSplit(project: Project, wireId: string, point: Point, junctionId: string, tailId: string): Result<Operations> {
   const sheet = project.sheets[0]!, wire = sheet.wires.find(w => w.id === wireId); if (!wire) return fail('MISSING_TARGET');
-  const points = wirePoints(sheet, wire); if (!points) return fail();
+  const points = wirePoints(sheet, wire, project.modelSet.version); if (!points) return fail();
   if ([points[0]!, points.at(-1)!].some(p => p.x === point.x && p.y === point.y)) return fail('DEGENERATE_SPLIT');
   let segment = -1;
   for (let n = 0; n < points.length - 1; n++) { const a = points[n]!, b = points[n + 1]!; if (point.x >= Math.min(a.x, b.x) && point.x <= Math.max(a.x, b.x) && point.y >= Math.min(a.y, b.y) && point.y <= Math.max(a.y, b.y)) { segment = n; break; } }
@@ -76,13 +76,13 @@ export function planSplit(project: Project, wireId: string, point: Point, juncti
 export function planJoin(project: Project, wireId: string, side: 'from' | 'to', endpoint: Endpoint): Result<Operations> {
   const sheet = project.sheets[0]!, wire = sheet.wires.find(w => w.id === wireId); if (!wire) return fail('MISSING_TARGET');
   const from = side === 'from' ? endpoint : wire.from, to = side === 'to' ? endpoint : wire.to;
-  const a = endpointPosition(sheet, from), b = endpointPosition(sheet, to); if (!a || !b) return fail('MISSING_ENDPOINT');
+  const a = endpointPosition(sheet, from, project.modelSet.version), b = endpointPosition(sheet, to, project.modelSet.version); if (!a || !b) return fail('MISSING_ENDPOINT');
   const waypoints = route(a, b); if (!waypoints) return fail('DEGENERATE_ROUTE');
   return finish(project, [{ op: 'wire.replace', wireId, from, to, waypoints }]);
 }
 export function planDetach(project: Project, wireId: string, side: 'from' | 'to'): Result<Operations> {
   const sheet = project.sheets[0]!, wire = sheet.wires.find(w => w.id === wireId); if (!wire) return fail('MISSING_TARGET');
-  const position = endpointPosition(sheet, wire[side]); return position ? planJoin(project, wireId, side, { kind: 'dangling', position }) : fail();
+  const position = endpointPosition(sheet, wire[side], project.modelSet.version); return position ? planJoin(project, wireId, side, { kind: 'dangling', position }) : fail();
 }
 /** Confirmed policy: selected devices unbind observers; incident wires are detached or explicitly removed. No reconnection. */
 export function planDelete(project: Project, selection: readonly string[], policy: 'detach' | 'remove-wires'): Result<Operations> {
@@ -93,7 +93,7 @@ export function planDelete(project: Project, selection: readonly string[], polic
     const hit = (e: Endpoint) => e.kind === 'port' ? chosen.has(e.instanceId) : e.kind === 'junction' && chosen.has(e.junctionId);
     if (chosen.has(wire.id) || policy === 'remove-wires' && (hit(wire.from) || hit(wire.to))) { ops.push({ op: 'wire.remove', wireId: wire.id }); continue; }
     if (hit(wire.from) || hit(wire.to)) {
-      const detach = (e: Endpoint): Endpoint => hit(e) ? { kind: 'dangling', position: endpointPosition(sheet, e)! } : e;
+      const detach = (e: Endpoint): Endpoint => hit(e) ? { kind: 'dangling', position: endpointPosition(sheet, e, project.modelSet.version)! } : e;
       ops.push({ op: 'wire.replace', wireId: wire.id, from: detach(wire.from), to: detach(wire.to), waypoints: wire.waypoints });
     }
   }

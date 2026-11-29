@@ -67,7 +67,7 @@ test('public blank → worker lifecycle → real download/reopen → built CLI v
     const savedCoil = instances.find(i => i.id === coil.id)!, savedLamp = instances.find(i => i.id === lamp.id)!;
     expect([savedStart, savedStop, savedCoil, savedLamp].every(Boolean)).toBe(true);
     const scenario: Scenario = {
-      format: 'circuit-scenario', formatVersion: 1,
+      format: 'circuit-scenario', formatVersion: saved.formatVersion,
       target: { projectId: saved.projectId, revision: saved.revision, modelSet: saved.modelSet }, untilMs: 50,
       limits: { maxEvents: 1000, maxDeltaCycles: 128, maxTraceEntries: 1000 },
       inputs: [savedStart, savedStart, savedStop, savedStop].map((instance, n) => ({ atMs: (n + 1) * 10, sequence: n + 1, actions: [{ instanceId: instance.id, action: n % 2 ? 'release' : 'press', payload: {} }] })),

@@ -46,8 +46,9 @@ export interface EditorClient {
   preflight(): ReturnType<typeof runReadiness>;
 }
 export const freshId = () => `u_${crypto.randomUUID()}`;
+const createBrowserProject = (id: () => string) => createProject(id(), id(), 'Untitled circuit', 2);
 export function createLocalClient(input?: Project, id: () => string = freshId, workerFactory?: WorkerFactory): EditorClient {
-  const blank = input ? { ok: true as const, value: input } : createProject(id(), id(), 'Untitled circuit');
+  const blank = input ? { ok: true as const, value: input } : createBrowserProject(id);
   if (!blank.ok) throw new Error('Invalid blank project');
   const created = createSession(blank.value); if (!created.ok) throw new Error('Invalid editor project');
   let session = created.value;
@@ -69,10 +70,10 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
     let selection: readonly string[] | undefined;
     switch (intent.kind) {
       case 'place': {
-        const def = getDefinition(intent.definition); if (!def) { result = fail('UNKNOWN_DEFINITION'); break; }
+        const def = getDefinition(intent.definition, 1, p.modelSet.version); if (!def) { result = fail('UNKNOWN_DEFINITION'); break; }
         const instanceId = id(), deviceId = def.role === 'controller' ? id() : null;
-        const instance: Instance = { id: instanceId, definition: { id: def.id, version: 1 }, variant: 'default', deviceId, parameters: {}, transform: { position: intent.position, rotation: intent.rotation ?? 0, mirrorX: intent.mirrorX ?? false }, label: '', markings: { showDeviceName: true, showLabel: true, showTerminals: true, terminalLabels: {} } };
-        const prefix = { dcSupply: 'G', pushButton: 'S', relay: 'K', lamp: 'H' }[def.deviceKind];
+        const instance: Instance = { id: instanceId, definition: { id: def.id, version: def.version }, variant: 'default', deviceId, parameters: {}, transform: { position: intent.position, rotation: intent.rotation ?? 0, mirrorX: intent.mirrorX ?? false }, label: '', markings: { showDeviceName: true, showLabel: true, showTerminals: true, terminalLabels: {} } };
+        const prefix = { dcSupply: 'G', pushButton: 'S', maintainedSwitch: 'S', relay: 'K', lamp: 'H' }[def.deviceKind];
         result = apply([...(deviceId ? [{ op: 'device.create' as const, device: defaultDevice(deviceId, name(p, prefix), def.deviceKind) }] : []), { op: 'instance.place', sheetId: s.id, instance }]); selection = [instanceId]; break;
       }
       case 'apply': result = apply(intent.operations); break;
@@ -83,7 +84,7 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
       case 'copy': {
         const ids: Record<string, string> = Object.create(null) as Record<string, string>, names: Record<string, string> = Object.create(null) as Record<string, string>;
         for (const old of intent.ids) ids[old] = id();
-        for (const i of s.instances.filter(i => intent.ids.includes(i.id))) if (i.deviceId && getDefinition(i.definition.id)?.role === 'controller' && !Object.hasOwn(ids, i.deviceId)) {
+        for (const i of s.instances.filter(i => intent.ids.includes(i.id))) if (i.deviceId && getDefinition(i.definition.id, i.definition.version, p.modelSet.version)?.role === 'controller' && !Object.hasOwn(ids, i.deviceId)) {
           ids[i.deviceId] = id(); names[i.deviceId] = name(p, p.devices.find(d => d.id === i.deviceId)!.name.replace(/\d+$/, '') || 'D', Object.values(names));
         }
         result = planned(planCopy(p, intent.ids, { ids, deviceNames: names, offset: { x: 80, y: 80 } })); selection = intent.ids.map(old => ids[old]!); break;
@@ -91,7 +92,7 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
       case 'junction': { const node = id(); result = apply([{ op: 'junction.create', sheetId: s.id, junction: { id: node, position: intent.position } }]); selection = [node]; break; }
       case 'annotation': { const node = id(); result = apply([{ op: 'annotation.add', sheetId: s.id, annotation: { id: node, position: intent.position, text: intent.text } }]); selection = [node]; break; }
       case 'wire': {
-        const a = endpointPosition(s, intent.from), b = endpointPosition(s, intent.to);
+        const a = endpointPosition(s, intent.from, p.modelSet.version), b = endpointPosition(s, intent.to, p.modelSet.version);
         if (!a || !b) { result = fail('MISSING_ENDPOINT'); break; }
         const wireId = id(); result = apply([{ op: 'wire.add', sheetId: s.id, wire: { id: wireId, from: intent.from, to: intent.to, waypoints: a.x === b.x || a.y === b.y ? [] : [{ x: b.x, y: a.y }] } }]); selection = [wireId]; break;
       }
@@ -100,7 +101,7 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
         if (!split.ok) { result = split; break; }
         const ops = [...split.value.operations];
         if (intent.from) {
-          const a = endpointPosition(s, intent.from), b = intent.point;
+          const a = endpointPosition(s, intent.from, p.modelSet.version), b = intent.point;
           if (!a) { result = fail('MISSING_ENDPOINT'); break; }
           ops.push({ op: 'wire.add', sheetId: s.id, wire: { id: id(), from: intent.from, to: { kind: 'junction', junctionId }, waypoints: a.x === b.x || a.y === b.y ? [] : [{ x: b.x, y: a.y }] } });
         }
@@ -137,7 +138,7 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
         const check = () => { if (!active) throw new Error('Expired file transaction'); };
         try { return await action(Object.freeze({ design: () => { check(); return session.design(); }, confirmSaved: () => { check(); session.markSaved(); publish(); }, replace: (project?: Project) => {
           check(); if (locked) throw new Error('Stop before replacing design');
-          const candidate = project ? { ok: true as const, value: project } : createProject(id(), id(), 'Untitled circuit');
+          const candidate = project ? { ok: true as const, value: project } : createBrowserProject(id);
           if (!candidate.ok) throw new Error('Invalid blank project');
           const checked = createSession(candidate.value); if (!checked.ok) throw new Error('Invalid replacement project');
           session = checked.value; document++; ++runTicket; controller.stop(true); publish();

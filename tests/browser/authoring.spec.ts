@@ -128,7 +128,7 @@ test('visible blank authoring makes a complete selfhold/lamp graph with delibera
   const authored = await graph(page); expect(oracle.validateProject(authored).ok).toBe(true); expect(oracle.runReadiness(authored)).toEqual([]); expect(oracle.compileProject(authored).ok).toBe(true);
   expect(authored.sheets[0]!.wires).toHaveLength(13); expect(authored.sheets[0]!.junctions).toHaveLength(4);
   // Shared headless service validates the UI-authored graph; this is NOT a GUI runtime claim.
-  const scenario = { format: 'circuit-scenario', formatVersion: 1, target: { projectId: authored.projectId, revision: authored.revision, modelSet: authored.modelSet }, untilMs: 40, limits: { maxEvents: 100, maxDeltaCycles: 128, maxTraceEntries: 100 }, inputs: [
+  const scenario = { format: 'circuit-scenario', formatVersion: authored.formatVersion, target: { projectId: authored.projectId, revision: authored.revision, modelSet: authored.modelSet }, untilMs: 40, limits: { maxEvents: 100, maxDeltaCycles: 128, maxTraceEntries: 100 }, inputs: [
     { atMs: 10, sequence: 1, actions: [{ instanceId: start.id, action: 'press', payload: {} }] },
     { atMs: 20, sequence: 2, actions: [{ instanceId: start.id, action: 'release', payload: {} }] },
     { atMs: 30, sequence: 3, actions: [{ instanceId: stop.id, action: 'press', payload: {} }] },

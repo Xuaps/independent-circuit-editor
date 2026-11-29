@@ -6,7 +6,7 @@ export type Viewport = { x: number; y: number; width: number; height: number };
 /** Presentation-only bounds, including requested text. No document coordinates are changed. */
 export function markingLayout(project: Project, i: Instance) {
   const name = project.devices.find(d => d.id === i.deviceId)?.name ?? 'Unassigned';
-  const ports = getDefinition(i.definition.id)!.ports.map(p => portPosition(i, p.id)!);
+  const ports = getDefinition(i.definition.id, i.definition.version, project.modelSet.version)!.ports.map(p => portPosition(i, p.id, project.modelSet.version)!);
   const verticalPorts = ports.some(p => Math.abs(p.y - i.transform.position.y) > 20);
   const relayContact = i.definition.id.includes('relay.contact');
   const nameOffset = verticalPorts ? Math.min(-30, ...ports.map(p => p.y - i.transform.position.y)) - 30 : relayContact ? -26 : -46;
@@ -15,7 +15,7 @@ export function markingLayout(project: Project, i: Instance) {
 }
 export function circuitViewport(project: Project): Viewport {
   const s = project.sheets[0]!;
-  const points: Point[] = [...s.junctions.map(j => j.position), ...s.wires.flatMap(w => wirePoints(s, w) ?? [])];
+  const points: Point[] = [...s.junctions.map(j => j.position), ...s.wires.flatMap(w => wirePoints(s, w, project.modelSet.version) ?? [])];
   const text = (value: string, x: number, y: number, centered = false) => {
     // Bound conservative text estimates; very long labels still remain zoomable, not a fit overflow.
     const width = Math.min(20000, Array.from(value).length * 8);
@@ -26,8 +26,8 @@ export function circuitViewport(project: Project): Viewport {
     points.push({ x: p.x - 34, y: p.y - 34 }, { x: p.x + 34, y: p.y + 34 });
     if (i.markings.showDeviceName) text(layout.name, p.x, layout.nameY, true);
     if (i.markings.showLabel) text(i.label, p.x, layout.labelY, true);
-    for (const port of getDefinition(i.definition.id)!.ports) {
-      const a = portPosition(i, port.id)!; points.push(a);
+    for (const port of getDefinition(i.definition.id, i.definition.version, project.modelSet.version)!.ports) {
+      const a = portPosition(i, port.id, project.modelSet.version)!; points.push(a);
       if (i.markings.showTerminals) text(Object.hasOwn(i.markings.terminalLabels, port.id) ? i.markings.terminalLabels[port.id]! : port.defaultMarking, a.x - 12, a.y - 10);
     }
   }

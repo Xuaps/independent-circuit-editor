@@ -19,13 +19,13 @@ export function planRelocateJunctions(project: Project, replacements: Readonly<R
     ops.push({ op: 'junction.create', sheetId: sheet.id, junction: replacement });
   }
   for (const id of instanceIds) ops.push({ op: 'instance.transform', instanceId: id, transform: transforms[id]! });
-  const checked = validateOperations({ format: 'circuit-operations', formatVersion: 1, target: { projectId: project.projectId, expectedRevision: project.revision }, operations: ops });
+  const checked = validateOperations(operationsFor(project, ops));
   if (!checked.ok) return checked;
   const moved = { ...sheet, junctions: sheet.junctions.filter(j => !oldIds.includes(j.id)).concat(oldIds.map(id => replacements[id]!)), instances: sheet.instances.map(i => Object.hasOwn(transforms, i.id) ? { ...i, transform: transforms[i.id]! } : i) };
   const remap = (e: Endpoint): Endpoint => e.kind === 'junction' && Object.hasOwn(mapping, e.junctionId) ? { kind: 'junction', junctionId: mapping[e.junctionId]! } : e;
   const hit = (e: Endpoint) => e.kind === 'junction' ? oldIds.includes(e.junctionId) : e.kind === 'port' && instanceIds.includes(e.instanceId);
   for (const w of sheet.wires) if (hit(w.from) || hit(w.to)) {
-    const from = remap(w.from), to = remap(w.to), a = endpointPosition(moved, from), b = endpointPosition(moved, to);
+    const from = remap(w.from), to = remap(w.to), a = endpointPosition(moved, from, project.modelSet.version), b = endpointPosition(moved, to, project.modelSet.version);
     if (!a || !b) return fail('MISSING_ENDPOINT');
     if (a.x === b.x && a.y === b.y) return fail('DEGENERATE_ROUTE');
     ops.push({ op: 'wire.replace', wireId: w.id, from, to, waypoints: a.x === b.x || a.y === b.y ? [] : [{ x: b.x, y: a.y }] });

@@ -1,0 +1,238 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:circuit-editor:schema:profile:2",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "circuit-design-profile"
+    },
+    "formatVersion": {
+      "const": 2
+    },
+    "status": {
+      "const": "implemented"
+    },
+    "modelSet": {
+      "$ref": "urn:circuit-editor:schema:common:2#/$defs/modelSet"
+    },
+    "deviceObservables": {
+      "type": "object",
+      "properties": {
+        "dcSupply": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+          },
+          "maxProperties": 32,
+          "additionalProperties": {
+            "enum": [
+              "boolean"
+            ]
+          }
+        },
+        "pushButton": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+          },
+          "maxProperties": 32,
+          "additionalProperties": {
+            "enum": [
+              "boolean"
+            ]
+          }
+        },
+        "relay": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+          },
+          "maxProperties": 32,
+          "additionalProperties": {
+            "enum": [
+              "boolean"
+            ]
+          }
+        },
+        "lamp": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+          },
+          "maxProperties": 32,
+          "additionalProperties": {
+            "enum": [
+              "boolean"
+            ]
+          }
+        },
+        "maintainedSwitch": {
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "dcSupply",
+        "pushButton",
+        "relay",
+        "lamp",
+        "maintainedSwitch"
+      ],
+      "additionalProperties": false
+    },
+    "definitions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/definition"
+      },
+      "minItems": 8,
+      "maxItems": 8,
+      "$comment": "Eight required IDs in eight slots ensure exactly one entry per ID, in any order.",
+      "allOf": [
+        { "contains": { "properties": { "id": { "const": "core.dc.supply" } } } },
+        { "contains": { "properties": { "id": { "const": "core.pushbutton.no" } } } },
+        { "contains": { "properties": { "id": { "const": "core.pushbutton.nc" } } } },
+        { "contains": { "properties": { "id": { "const": "core.relay.coil" } } } },
+        { "contains": { "properties": { "id": { "const": "core.relay.contact.no" } } } },
+        { "contains": { "properties": { "id": { "const": "core.relay.contact.nc" } } } },
+        { "contains": { "properties": { "id": { "const": "core.lamp" } } } },
+        { "contains": { "properties": { "id": { "const": "core.switch.spst" } } } }
+      ]
+    }
+  },
+  "required": [
+    "format",
+    "formatVersion",
+    "status",
+    "modelSet",
+    "deviceObservables",
+    "definitions"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "definition": {
+      "oneOf": [
+        {
+          "$ref": "urn:circuit-editor:schema:profile:1#/properties/definitions/items",
+          "properties": {
+            "id": {
+              "enum": [
+                "core.dc.supply",
+                "core.pushbutton.no",
+                "core.pushbutton.nc",
+                "core.relay.coil",
+                "core.relay.contact.no",
+                "core.relay.contact.nc",
+                "core.lamp"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "const": "core.switch.spst"
+            },
+            "version": {
+              "const": 1
+            },
+            "deviceKind": {
+              "const": "maintainedSwitch"
+            },
+            "role": {
+              "const": "controller"
+            },
+            "domain": {
+              "const": "electrical.dc"
+            },
+            "ports": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "enum": ["p1", "p2"]
+                  },
+                  "role": {
+                    "const": "switched"
+                  },
+                  "anchor": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "integer",
+                        "minimum": -1000000,
+                        "maximum": 1000000
+                      },
+                      "y": {
+                        "type": "integer",
+                        "minimum": -1000000,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "defaultMarking": {
+                    "type": "string",
+                    "maxLength": 32
+                  }
+                },
+                "required": [
+                  "id",
+                  "role",
+                  "anchor",
+                  "defaultMarking"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "allOf": [
+                { "contains": { "properties": { "id": { "const": "p1" } } } },
+                { "contains": { "properties": { "id": { "const": "p2" } } } }
+              ]
+            },
+            "actions": {
+              "const": [
+                "setOn",
+                "setOff"
+              ]
+            },
+            "observables": {
+              "type": "object",
+              "properties": {
+                "closed": {
+                  "const": "boolean"
+                }
+              },
+              "required": [
+                "closed"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "id",
+            "version",
+            "deviceKind",
+            "role",
+            "domain",
+            "ports",
+            "actions",
+            "observables"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,490 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:circuit-editor:schema:response:2",
+  "$defs": {
+    "runResult": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "urn:circuit-editor:schema:common:2#/$defs/projectIdentity"
+        },
+        "validationOutcome": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/runResult/properties/validationOutcome"
+        },
+        "runOutcome": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/runResult/properties/runOutcome"
+        },
+        "untilMs": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/runResult/properties/untilMs"
+        },
+        "finalTimeMs": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/runResult/properties/finalTimeMs"
+        },
+        "trace": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/runResult/properties/trace"
+        }
+      },
+      "required": [
+        "project",
+        "validationOutcome",
+        "runOutcome",
+        "untilMs",
+        "finalTimeMs",
+        "trace"
+      ],
+      "additionalProperties": false
+    },
+    "library.list": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "$ref": "urn:circuit-editor:schema:profile:2"
+        }
+      },
+      "required": [
+        "profile"
+      ],
+      "additionalProperties": false
+    },
+    "library.describe": {
+      "type": "object",
+      "properties": {
+        "modelSet": {
+          "$ref": "urn:circuit-editor:schema:common:2#/$defs/modelSet"
+        },
+        "definition": {
+          "$ref": "urn:circuit-editor:schema:profile:2#/$defs/definition"
+        }
+      },
+      "required": [
+        "modelSet",
+        "definition"
+      ],
+      "additionalProperties": false
+    },
+    "new": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "urn:circuit-editor:schema:common:2#/$defs/projectIdentity"
+        },
+        "outputPath": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/new/properties/outputPath"
+        }
+      },
+      "required": [
+        "project",
+        "outputPath"
+      ],
+      "additionalProperties": false
+    },
+    "inspect": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "urn:circuit-editor:schema:project:2"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    },
+    "validate": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "urn:circuit-editor:schema:common:2#/$defs/projectIdentity"
+        },
+        "scope": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/validate/properties/scope"
+        },
+        "valid": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/validate/properties/valid"
+        }
+      },
+      "required": [
+        "project",
+        "scope",
+        "valid"
+      ],
+      "additionalProperties": false
+    },
+    "edit.apply": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "urn:circuit-editor:schema:common:2#/$defs/projectIdentity"
+        },
+        "beforeRevision": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/edit.apply/properties/beforeRevision"
+        },
+        "dryRun": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/edit.apply/properties/dryRun"
+        },
+        "operationCount": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/edit.apply/properties/operationCount"
+        },
+        "changes": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/edit.apply/properties/changes"
+        },
+        "outputPath": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/edit.apply/properties/outputPath"
+        }
+      },
+      "required": [
+        "project",
+        "beforeRevision",
+        "dryRun",
+        "operationCount",
+        "changes"
+      ],
+      "additionalProperties": false
+    },
+    "simulate": {
+      "$ref": "#/$defs/runResult"
+    },
+    "verify": {
+      "type": "object",
+      "properties": {
+        "observed": {
+          "$ref": "#/$defs/runResult"
+        },
+        "verificationOutcome": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/verify/properties/verificationOutcome"
+        },
+        "checks": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/verify/properties/checks"
+        },
+        "expectedOutcome": {
+          "$ref": "urn:circuit-editor:schema:response:1#/$defs/verify/properties/expectedOutcome"
+        }
+      },
+      "required": [
+        "observed",
+        "verificationOutcome",
+        "checks",
+        "expectedOutcome"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "type": "object",
+  "properties": {
+    "apiVersion": {
+      "const": 2
+    },
+    "command": {
+      "enum": [
+        "library.list",
+        "library.describe",
+        "new",
+        "inspect",
+        "validate",
+        "edit.apply",
+        "simulate",
+        "verify"
+      ]
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "exitCode": {
+      "enum": [
+        0,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        130
+      ]
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:circuit-editor:schema:common:1#/$defs/diagnostic"
+      },
+      "minItems": 0,
+      "maxItems": 10000
+    },
+    "result": {}
+  },
+  "required": [
+    "apiVersion",
+    "command",
+    "ok",
+    "exitCode",
+    "diagnostics",
+    "result"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "library.list"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/library.list"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "library.describe"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/library.describe"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "new"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/new"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "inspect"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/inspect"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "validate"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/validate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "edit.apply"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/edit.apply"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "simulate"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/simulate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "verify"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/verify"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "then": {
+        "properties": {
+          "exitCode": {
+            "const": 0
+          },
+          "result": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "ok": {
+            "const": false
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "then": {
+        "properties": {
+          "exitCode": {
+            "not": {
+              "const": 0
+            }
+          },
+          "diagnostics": {
+            "contains": {
+              "properties": {
+                "severity": {
+                  "const": "error"
+                }
+              },
+              "required": [
+                "severity"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}
