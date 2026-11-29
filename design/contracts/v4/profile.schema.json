@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:circuit-editor:schema:profile:4",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "circuit-design-profile"
+    },
+    "formatVersion": {
+      "const": 4
+    },
+    "status": {
+      "const": "implemented"
+    },
+    "modelSet": {
+      "$ref": "urn:circuit-editor:schema:common:4#/$defs/modelSet"
+    },
+    "deviceObservables": {
+      "type": "object",
+      "properties": {
+        "dcSupply": {
+          "const": {
+            "enabled": "boolean"
+          }
+        },
+        "pushButton": {
+          "const": {
+            "pressed": "boolean"
+          }
+        },
+        "relay": {
+          "const": {
+            "energized": "boolean"
+          }
+        },
+        "lamp": {
+          "const": {
+            "lit": "boolean"
+          }
+        },
+        "maintainedSwitch": {
+          "const": {}
+        },
+        "selectorAB": {
+          "const": {
+            "selectedB": "boolean"
+          }
+        },
+        "onDelayTimer": {
+          "const": {
+            "done": "boolean"
+          }
+        }
+      },
+      "required": [
+        "dcSupply",
+        "pushButton",
+        "relay",
+        "lamp",
+        "maintainedSwitch",
+        "selectorAB",
+        "onDelayTimer"
+      ],
+      "additionalProperties": false
+    },
+    "definitions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/definition"
+      },
+      "minItems": 12,
+      "maxItems": 12,
+      "$comment": "Twelve required IDs in twelve slots ensure exactly one entry per ID, in any order.",
+      "allOf": [
+        { "contains": { "properties": { "id": { "const": "core.dc.supply" } } } },
+        { "contains": { "properties": { "id": { "const": "core.pushbutton.no" } } } },
+        { "contains": { "properties": { "id": { "const": "core.pushbutton.nc" } } } },
+        { "contains": { "properties": { "id": { "const": "core.relay.coil" } } } },
+        { "contains": { "properties": { "id": { "const": "core.relay.contact.no" } } } },
+        { "contains": { "properties": { "id": { "const": "core.relay.contact.nc" } } } },
+        { "contains": { "properties": { "id": { "const": "core.lamp" } } } },
+        { "contains": { "properties": { "id": { "const": "core.switch.spst" } } } },
+        { "contains": { "properties": { "id": { "const": "core.selector.ab.controller" } } } },
+        { "contains": { "properties": { "id": { "const": "core.selector.ab.contact" } } } },
+        { "contains": { "properties": { "id": { "const": "core.timer.ton.coil" } } } },
+        { "contains": { "properties": { "id": { "const": "core.timer.ton.contact.no" } } } }
+      ]
+    }
+  },
+  "required": [
+    "format",
+    "formatVersion",
+    "status",
+    "modelSet",
+    "deviceObservables",
+    "definitions"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "definition": {
+      "oneOf": [
+        {
+          "$ref": "urn:circuit-editor:schema:profile:3#/$defs/definition",
+          "oneOf": [
+            {
+              "properties": {
+                "id": { "const": "core.dc.supply" },
+                "observables": { "const": {} }
+              }
+            },
+            {
+              "properties": {
+                "id": { "const": "core.lamp" },
+                "observables": { "const": { "lit": "boolean" } }
+              }
+            },
+            {
+              "properties": {
+                "id": { "const": "core.relay.coil" },
+                "observables": { "const": { "powered": "boolean" } }
+              }
+            },
+            {
+              "properties": {
+                "id": {
+                  "enum": [
+                    "core.pushbutton.no",
+                    "core.pushbutton.nc",
+                    "core.relay.contact.no",
+                    "core.relay.contact.nc",
+                    "core.switch.spst",
+                    "core.selector.ab.controller",
+                    "core.selector.ab.contact"
+                  ]
+                },
+                "observables": { "const": { "closed": "boolean" } }
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "enum": [
+                "core.timer.ton.coil",
+                "core.timer.ton.contact.no"
+              ]
+            },
+            "version": {
+              "const": 1
+            },
+            "deviceKind": {
+              "const": "onDelayTimer"
+            },
+            "role": {},
+            "domain": {
+              "const": "electrical.dc"
+            },
+            "ports": {},
+            "actions": {
+              "const": []
+            },
+            "observables": {}
+          },
+          "required": [
+            "id",
+            "version",
+            "deviceKind",
+            "role",
+            "domain",
+            "ports",
+            "actions",
+            "observables"
+          ],
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "properties": {
+                "id": {
+                  "const": "core.timer.ton.coil"
+                },
+                "role": {
+                  "const": "controller"
+                },
+                "ports": {
+                  "$ref": "urn:circuit-editor:schema:profile:3#/$defs/coilPorts"
+                },
+                "observables": {
+                  "const": {
+                    "powered": "boolean"
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "id": {
+                  "const": "core.timer.ton.contact.no"
+                },
+                "role": {
+                  "const": "observer"
+                },
+                "ports": {
+                  "$ref": "urn:circuit-editor:schema:profile:3#/$defs/switchedPorts"
+                },
+                "observables": {
+                  "const": {
+                    "closed": "boolean"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
