@@ -1,6 +1,6 @@
-import { definitionsFor, getDefinition, maintainedSwitchId, type Definition, type DefinitionId } from '../catalog';
+import { definitionsFor, getDefinition, maintainedSwitchId, selectorContactId, selectorControllerId, type Definition, type DefinitionId } from '../catalog';
 import { freeze, type ObservableValue, type ProfileVersion } from '../domain/types';
-export type ActionName = 'press' | 'release' | 'setOn' | 'setOff';
+export type ActionName = 'press' | 'release' | 'setOn' | 'setOff' | 'selectA' | 'selectB';
 /** Trusted models consume one solved element input; never solve or publish themselves. */
 export type Model = Readonly<{
   definition: Definition;
@@ -9,7 +9,7 @@ export type Model = Readonly<{
   closure?: (state: boolean) => boolean;
   action?: (state: boolean, action: ActionName) => boolean;
   instanceValues: (state: boolean, powered: boolean) => Readonly<Record<string, boolean>>;
-  deviceObservable?: 'enabled' | 'pressed' | 'energized' | 'lit';
+  deviceObservable?: 'enabled' | 'pressed' | 'energized' | 'lit' | 'selectedB';
 }>;
 function register(id: DefinitionId, behavior: Omit<Model, 'definition'>, profile: ProfileVersion = 1): Model {
   return freeze({ definition: getDefinition(id, 1, profile)!, ...behavior });
@@ -32,7 +32,15 @@ const maintainedSwitch = register(maintainedSwitchId, {
   initialize: () => false, transition: held, closure: no,
   action: (_state, action) => action === 'setOn', instanceValues: closed => ({ closed }),
 }, 2);
-const registry = new Map([...entries, maintainedSwitch].map(m => [m.definition.id, m]));
+const selectorController = register(selectorControllerId, {
+  initialize: () => false, transition: held, closure: no,
+  action: (_state, action) => action === 'selectB', instanceValues: selectedB => ({ closed: selectedB }),
+  deviceObservable: 'selectedB',
+}, 3);
+const selectorContact = register(selectorContactId, {
+  initialize: () => false, transition: held, closure: nc, instanceValues: selectedB => ({ closed: !selectedB }),
+}, 3);
+const registry = new Map([...entries, maintainedSwitch, selectorController, selectorContact].map(m => [m.definition.id, m]));
 export const models: readonly Model[] = freeze(entries);
 export function getModel(id: string, version = 1, profile: ProfileVersion = 1): Model | undefined {
   const definition = getDefinition(id, version, profile);
@@ -40,6 +48,6 @@ export function getModel(id: string, version = 1, profile: ProfileVersion = 1): 
 }
 export const known = (value: boolean): ObservableValue => ({ quality: 'known', value });
 // Coverage is enforced against each catalog, not a second externally loadable library.
-for (const profile of [1, 2] as const) {
+for (const profile of [1, 2, 3] as const) {
   if (definitionsFor(profile).some(d => !getModel(d.id, d.version, profile))) throw new Error('Trusted model coverage invariant');
 }

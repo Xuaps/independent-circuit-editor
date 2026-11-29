@@ -55,8 +55,8 @@ function runExit(r: RunReport): number {
   return r.runOutcome === 'completed' ? 0 : 5;
 }
 async function execute(command: Command, args: readonly string[], protocol: Protocol): Promise<Envelope> {
-  const { flags: f, positional: p } = parse(command, args);
-  if (f.get('model-set') === 'core.dc:2') protocol.version = 2;
+  const { flags: f, positional: p, negotiatedVersion } = parse(command, args);
+  if (negotiatedVersion !== undefined) protocol.version = negotiatedVersion;
   const respond = (exit: number, result: unknown, diagnostics?: readonly Diagnostic[]) =>
     envelope(protocol.version, command, exit, result, diagnostics);
   if (p[0] === '-' && (f.get('operations') === '-' || f.get('scenario') === '-')) throw new ArgumentError('Only one stdin input is supported');
@@ -124,7 +124,7 @@ async function execute(command: Command, args: readonly string[], protocol: Prot
       exit && !report.diagnostics.some(d => d.severity === 'error') ? [...report.diagnostics, diagnostic(exit === 6 ? 'EXPECTATION_MISMATCH' : 'INCOMPLETE')] : report.diagnostics);
   } finally { process.off('SIGINT', cancel); }
 }
-const help = `Independent circuit CLI v0.0.0 (own-format core.dc v1 and v2)\nCommands:\n  library list [--model-set core.dc:2]\n  library describe DEFINITION [--model-set core.dc:2]\n  new --output FILE [--project-id ID] [--sheet-id ID] [--title TEXT] [--model-set core.dc:2]\n  inspect PROJECT\n  validate PROJECT --scope document|run\n  edit apply PROJECT --operations FILE --output FILE [--dry-run]\n  simulate PROJECT --scenario FILE\n  verify PROJECT --scenario FILE\nInputs may be - for bounded stdin. Outputs must be new, separately named files.\nFunctional commands return one JSON envelope. Creation/discovery default to v1; project inputs select their exact supported version. --help / --version request text.\n`;
+const help = `Independent circuit CLI v0.0.0 (own-format core.dc v1, v2 and v3)\nCommands:\n  library list [--model-set core.dc:2|core.dc:3]\n  library describe DEFINITION [--model-set core.dc:2|core.dc:3]\n  new --output FILE [--project-id ID] [--sheet-id ID] [--title TEXT] [--model-set core.dc:2|core.dc:3]\n  inspect PROJECT\n  validate PROJECT --scope document|run\n  edit apply PROJECT --operations FILE --output FILE [--dry-run]\n  simulate PROJECT --scenario FILE\n  verify PROJECT --scenario FILE\nInputs may be - for bounded stdin. Outputs must be new, separately named files.\nFunctional commands return one JSON envelope. Creation/discovery default to v1; project inputs select their exact supported version. --help / --version request text.\n`;
 const args = process.argv.slice(2);
 const identified = identify(args);
 async function main() {

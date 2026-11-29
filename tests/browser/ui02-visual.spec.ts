@@ -13,7 +13,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768
   await expect(page.getByRole('combobox', { name: 'Wire from', exact: true })).toBeHidden();
   await expect(page.getByRole('button', { name: 'Pan left', exact: true })).toBeHidden();
   await expect(page.getByRole('button', { name: 'Inspect project JSON', exact: true })).toBeHidden();
-  expect(await page.locator('.palette button svg').count()).toBe(8);
+  expect(await page.locator('.palette button svg').count()).toBe(10);
   await page.screenshot({ path: join(directory, `actual-${viewport.width}-blank.png`) });
   await advanced(page); await expect(page.getByLabel('Cursor X', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Pan left', exact: true })).toBeVisible();

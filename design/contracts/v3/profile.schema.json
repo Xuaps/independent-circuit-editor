@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:circuit-editor:schema:profile:3",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "circuit-design-profile"
+    },
+    "formatVersion": {
+      "const": 3
+    },
+    "status": {
+      "const": "implemented"
+    },
+    "modelSet": {
+      "$ref": "urn:circuit-editor:schema:common:3#/$defs/modelSet"
+    },
+    "deviceObservables": {
+      "type": "object",
+      "properties": {
+        "dcSupply": {
+          "const": {
+            "enabled": "boolean"
+          }
+        },
+        "pushButton": {
+          "const": {
+            "pressed": "boolean"
+          }
+        },
+        "relay": {
+          "const": {
+            "energized": "boolean"
+          }
+        },
+        "lamp": {
+          "const": {
+            "lit": "boolean"
+          }
+        },
+        "maintainedSwitch": {
+          "const": {}
+        },
+        "selectorAB": {
+          "const": {
+            "selectedB": "boolean"
+          }
+        }
+      },
+      "required": [
+        "dcSupply",
+        "pushButton",
+        "relay",
+        "lamp",
+        "maintainedSwitch",
+        "selectorAB"
+      ],
+      "additionalProperties": false
+    },
+    "definitions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/definition"
+      },
+      "minItems": 10,
+      "maxItems": 10,
+      "$comment": "Ten required IDs in ten slots ensure exactly one entry per ID, in any order.",
+      "allOf": [
+        { "contains": { "properties": { "id": { "const": "core.dc.supply" } } } },
+        { "contains": { "properties": { "id": { "const": "core.pushbutton.no" } } } },
+        { "contains": { "properties": { "id": { "const": "core.pushbutton.nc" } } } },
+        { "contains": { "properties": { "id": { "const": "core.relay.coil" } } } },
+        { "contains": { "properties": { "id": { "const": "core.relay.contact.no" } } } },
+        { "contains": { "properties": { "id": { "const": "core.relay.contact.nc" } } } },
+        { "contains": { "properties": { "id": { "const": "core.lamp" } } } },
+        { "contains": { "properties": { "id": { "const": "core.switch.spst" } } } },
+        { "contains": { "properties": { "id": { "const": "core.selector.ab.controller" } } } },
+        { "contains": { "properties": { "id": { "const": "core.selector.ab.contact" } } } }
+      ]
+    }
+  },
+  "required": [
+    "format",
+    "formatVersion",
+    "status",
+    "modelSet",
+    "deviceObservables",
+    "definitions"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "inheritedDefinition": {
+      "$ref": "urn:circuit-editor:schema:profile:2#/$defs/definition",
+      "oneOf": [
+        {
+          "properties": {
+            "id": { "const": "core.dc.supply" },
+            "deviceKind": { "const": "dcSupply" },
+            "role": { "const": "controller" },
+            "actions": { "const": [] },
+            "ports": { "$ref": "#/$defs/supplyPorts" }
+          }
+        },
+        {
+          "properties": {
+            "id": { "enum": ["core.pushbutton.no", "core.pushbutton.nc"] },
+            "deviceKind": { "const": "pushButton" },
+            "role": { "const": "controller" },
+            "actions": { "enum": [["press", "release"], ["release", "press"]] },
+            "ports": { "$ref": "#/$defs/switchedPorts" }
+          }
+        },
+        {
+          "properties": {
+            "id": { "const": "core.relay.coil" },
+            "deviceKind": { "const": "relay" },
+            "role": { "const": "controller" },
+            "actions": { "const": [] },
+            "ports": { "$ref": "#/$defs/coilPorts" }
+          }
+        },
+        {
+          "properties": {
+            "id": { "enum": ["core.relay.contact.no", "core.relay.contact.nc"] },
+            "deviceKind": { "const": "relay" },
+            "role": { "const": "observer" },
+            "actions": { "const": [] },
+            "ports": { "$ref": "#/$defs/switchedPorts" }
+          }
+        },
+        {
+          "properties": {
+            "id": { "const": "core.lamp" },
+            "deviceKind": { "const": "lamp" },
+            "role": { "const": "controller" },
+            "actions": { "const": [] },
+            "ports": { "$ref": "#/$defs/lampPorts" }
+          }
+        },
+        {
+          "properties": {
+            "id": { "const": "core.switch.spst" },
+            "ports": { "$ref": "#/$defs/switchedPorts" }
+          }
+        }
+      ]
+    },
+    "supplyPorts": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "allOf": [
+        { "contains": { "const": { "id": "plus", "role": "positive", "anchor": { "x": 0, "y": -30 }, "defaultMarking": "+" } } },
+        { "contains": { "const": { "id": "minus", "role": "return", "anchor": { "x": 0, "y": 30 }, "defaultMarking": "−" } } }
+      ]
+    },
+    "switchedPorts": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "allOf": [
+        { "contains": { "const": { "id": "p1", "role": "switched", "anchor": { "x": -20, "y": 0 }, "defaultMarking": "1" } } },
+        { "contains": { "const": { "id": "p2", "role": "switched", "anchor": { "x": 20, "y": 0 }, "defaultMarking": "2" } } }
+      ]
+    },
+    "coilPorts": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "allOf": [
+        { "contains": { "const": { "id": "a1", "role": "load", "anchor": { "x": -20, "y": 0 }, "defaultMarking": "A1" } } },
+        { "contains": { "const": { "id": "a2", "role": "load", "anchor": { "x": 20, "y": 0 }, "defaultMarking": "A2" } } }
+      ]
+    },
+    "lampPorts": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "allOf": [
+        { "contains": { "const": { "id": "p1", "role": "load", "anchor": { "x": -20, "y": 0 }, "defaultMarking": "1" } } },
+        { "contains": { "const": { "id": "p2", "role": "load", "anchor": { "x": 20, "y": 0 }, "defaultMarking": "2" } } }
+      ]
+    },
+    "definition": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/inheritedDefinition"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "enum": [
+                "core.selector.ab.controller",
+                "core.selector.ab.contact"
+              ]
+            },
+            "version": {
+              "const": 1
+            },
+            "deviceKind": {
+              "const": "selectorAB"
+            },
+            "role": {
+              "enum": [
+                "controller",
+                "observer"
+              ]
+            },
+            "domain": {
+              "const": "electrical.dc"
+            },
+            "ports": {
+              "$ref": "urn:circuit-editor:schema:profile:2#/$defs/definition/oneOf/1/properties/ports"
+            },
+            "actions": {},
+            "observables": {
+              "type": "object",
+              "properties": {
+                "closed": {
+                  "const": "boolean"
+                }
+              },
+              "required": [
+                "closed"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "id",
+            "version",
+            "deviceKind",
+            "role",
+            "domain",
+            "ports",
+            "actions",
+            "observables"
+          ],
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "properties": {
+                "id": {
+                  "const": "core.selector.ab.controller"
+                },
+                "role": {
+                  "const": "controller"
+                },
+                "actions": {
+                  "const": [
+                    "selectA",
+                    "selectB"
+                  ]
+                }
+              }
+            },
+            {
+              "properties": {
+                "id": {
+                  "const": "core.selector.ab.contact"
+                },
+                "role": {
+                  "const": "observer"
+                },
+                "actions": {
+                  "const": []
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

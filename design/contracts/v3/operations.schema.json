@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:circuit-editor:schema:operations:3",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "circuit-operations"
+    },
+    "formatVersion": {
+      "const": 3
+    },
+    "target": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+        },
+        "expectedRevision": {
+          "$ref": "urn:circuit-editor:schema:common:1#/$defs/revision"
+        },
+        "modelSet": {
+          "$ref": "urn:circuit-editor:schema:common:3#/$defs/modelSet"
+        }
+      },
+      "required": [
+        "projectId",
+        "expectedRevision",
+        "modelSet"
+      ],
+      "additionalProperties": false
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "urn:circuit-editor:schema:operations:2#/properties/operations/items"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {
+                "const": "device.create"
+              },
+              "device": {
+                "$ref": "urn:circuit-editor:schema:common:3#/$defs/device_selectorAB"
+              }
+            },
+            "required": [
+              "op",
+              "device"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "if": {
+          "properties": {
+            "op": {
+              "const": "instance.place"
+            }
+          },
+          "required": [
+            "op"
+          ]
+        },
+        "then": {
+          "properties": {
+            "instance": {
+              "$ref": "urn:circuit-editor:schema:common:3#/$defs/instance"
+            }
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 10000
+    }
+  },
+  "required": [
+    "format",
+    "formatVersion",
+    "target",
+    "operations"
+  ],
+  "additionalProperties": false
+}

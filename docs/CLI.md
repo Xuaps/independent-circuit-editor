@@ -32,6 +32,16 @@ node dist/cli/index.js new --model-set core.dc:2 --output lesson.circuit.json
 node dist/cli/index.js library describe core.switch.spst --model-set core.dc:2
 ```
 
-File commands select the protocol from the project's exact `formatVersion` and `modelSet`. A v2 project uses v2 operations and scenarios; a v2 operation target includes `projectId`, `expectedRevision`, and `modelSet: { "id": "core.dc", "version": 2 }`. Unknown or mixed inputs are rejected, not converted or interpreted as another version. Once v2 is selected, the command emits `apiVersion: 2` on success or failure. Before a supported version is selected, command errors still use the default v1 envelope.
+Opt into the A/B selector catalog separately with `--model-set core.dc:3`. This is also the profile for new browser designs; opening a v1 or v2 design keeps its original profile.
+
+```sh
+node dist/cli/index.js new --model-set core.dc:3 --output selector.circuit.json
+node dist/cli/index.js library describe core.selector.ab.controller --model-set core.dc:3
+node dist/cli/index.js library describe core.selector.ab.contact --model-set core.dc:3
+```
+
+File commands select the protocol from the project's exact `formatVersion` and `modelSet`. A v2 or v3 project requires operations and scenarios of that same version. The operation target contains `projectId`, `expectedRevision`, and the exact `modelSet` (for example, `{ "id": "core.dc", "version": 3 }`). A scenario target contains `projectId`, `revision`, and the exact `modelSet`. Unknown or mixed inputs are rejected, not converted or interpreted as another version. Once a version is selected, the command uses that `apiVersion` on success or failure. Before a supported version is selected, command errors still use the default v1 envelope.
 
 The ideal maintained switch accepts explicit `setOn` and `setOff` actions and exposes committed `closed` on the instance. Each fresh run starts with the switch open; its live position is not saved.
+
+The selector controller accepts `selectA` and `selectB`; the linked contact accepts no actions. Each instance exposes committed Boolean `closed`, and the shared `selectorAB` device exposes Boolean `selectedB`. Each fresh run starts in A (`selectedB: false`), closing the linked A contact and opening the controller's B contact. Selecting B reverses those closures. Linking shares position, not wiring: each lamp requires its own explicitly wired switched path and return. Live position is never saved. This is not a physical three-terminal selector model.
