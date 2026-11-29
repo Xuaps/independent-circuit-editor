@@ -30,7 +30,10 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   const [selection, setSelection] = useState<string[]>([]), [tool, setTool] = useState('select'), [search, setSearch] = useState('');
   const profile = project.modelSet.version, placement = getDefinition(tool, 1, profile);
   const query = search.trim().toLowerCase();
-  const matchesPart = (id: string) => `${titles[id]} ${id}`.toLowerCase().includes(query);
+  const collapseSearchBoundaries = (text: string) => text.replace(/[-/\s]+/g, ' ').trim();
+  const labelQuery = collapseSearchBoundaries(query);
+  const matchesPart = (id: string) => `${titles[id]} ${id}`.toLowerCase().includes(query)
+    || (labelQuery !== '' && collapseSearchBoundaries((titles[id] ?? '').toLowerCase()).includes(labelQuery));
   const missingSwitch = profile === 1 && query && matchesPart(maintainedSwitchId);
   const missingSelector = profile < 3 && query && (matchesPart(selectorControllerId) || matchesPart(selectorContactId));
   const missingTimer = profile < 4 && query && (matchesPart(timerCoilId) || matchesPart(timedContactId));
