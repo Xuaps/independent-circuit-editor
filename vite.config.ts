@@ -10,11 +10,12 @@ function offline(): Plugin {
       const html = bundle['index.html'];
       if (html?.type !== 'asset') this.error('Offline shell requires an emitted index.html asset');
       const htmlSha256 = createHash('sha256').update(html.source).digest('hex');
-      const assets = ['/', '/index.html', '/selfhold.circuit.json', '/pushbutton-comparison.circuit.json', ...Object.keys(bundle).filter(p => p.startsWith('assets/')).map(p => '/' + p)];
+      const assets = ['/', '/index.html', '/selfhold.circuit.json', '/pushbutton-comparison.circuit.json', '/relay-interlock.circuit.json', ...Object.keys(bundle).filter(p => p.startsWith('assets/')).map(p => '/' + p)];
       const hash = createHash('sha256');
       for (const [name, item] of Object.entries(bundle).sort()) hash.update(name).update(item.type === 'chunk' ? item.code : item.source);
       hash.update(readFileSync('public/selfhold.circuit.json'));
       hash.update(readFileSync('public/pushbutton-comparison.circuit.json'));
+      hash.update(readFileSync('public/relay-interlock.circuit.json'));
       const source = readFileSync('src/service-worker.ts', 'utf8'); hash.update(source);
       const version = hash.digest('hex').slice(0, 20);
       const worker = source.replace(/declare const .*?;\n/g, '')

@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 let oracle: typeof import('../../src/core/persistence') & typeof import('../../src/core/domain/geometry') & typeof import('../../src/core/catalog');
 let oracleDir: string;
 const comparisonAssetPath = '/pushbutton-comparison.circuit.json';
+const interlockAssetPath = '/relay-interlock.circuit.json';
 test.beforeAll(async () => {
   oracleDir = await mkdtemp(join(tmpdir(), 'export-oracle-'));
   const outfile = join(oracleDir, 'oracle.mjs');
@@ -33,9 +34,8 @@ for (const stalePath of ['/', '/index.html']) {
       ['/index.html', stalePath === '/index.html' ? stale : html],
       ['/service-worker.js', worker],
       ['/selfhold.circuit.json', await readFile(join(dist, 'selfhold.circuit.json'))],
-      // The future allowlist must be fetchable in this synthetic install without
-      // collecting or reading the intentionally absent RED-phase public asset.
-      [comparisonAssetPath, Buffer.from('{}')],
+      [comparisonAssetPath, await readFile(join(dist, comparisonAssetPath.slice(1)))],
+      [interlockAssetPath, await readFile(join(dist, interlockAssetPath.slice(1)))],
     ]);
     for (const name of await readdir(join(dist, 'assets'))) {
       files.set(`/assets/${name}`, await readFile(join(dist, 'assets', name)));
@@ -72,9 +72,7 @@ for (const stalePath of ['/', '/index.html']) {
         });
       });
       expect(state).toBe('redundant');
-      for (const path of files.keys()) {
-        if (path !== comparisonAssetPath || worker.toString().includes(comparisonAssetPath)) expect(served.get(path), path).toBe(200);
-      }
+      for (const path of files.keys()) expect(served.get(path), path).toBe(200);
       expect(await page.evaluate(() => caches.keys())).toEqual([]);
     } finally {
       const closed = new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
@@ -95,7 +93,7 @@ test('real production service worker precache controls page and restarts offline
   const cache = await page.evaluate(async () => { const keys = await caches.keys(); const own = keys.filter(k => k.startsWith('independent-circuit-static-')); return { own, paths: await Promise.all(own.map(async k => (await (await caches.open(k)).keys()).map(r => new URL(r.url).pathname))), controlled: !!navigator.serviceWorker.controller }; });
   expect(cache.controlled).toBe(true); expect(cache.own).toHaveLength(1); expect(cache.own[0]).toMatch(/[a-f0-9]{20}$/);
   expect(cache.paths[0]).toContain('/index.html'); expect(cache.paths[0]).toContain('/selfhold.circuit.json'); expect(cache.paths[0]).toContain(comparisonAssetPath);
-  expect(cache.paths[0]?.every(p => ['/', '/index.html', '/selfhold.circuit.json', comparisonAssetPath].includes(p) || p.startsWith('/assets/'))).toBe(true);
+  expect(cache.paths[0]?.every(p => ['/', '/index.html', '/selfhold.circuit.json', comparisonAssetPath, interlockAssetPath].includes(p) || p.startsWith('/assets/'))).toBe(true);
   await page.evaluate(async () => { await (await caches.open('unrelated-cache')).put('/other', new Response('keep')); });
   await context.setOffline(true); await page.reload();
   await expect(page.getByRole('heading', { name: 'Independent Circuit Editor' })).toBeVisible(); await page.locator('.file-feedback > summary').click(); await expect(page.getByText('Offline ready', { exact: false })).toBeVisible();
@@ -150,6 +148,65 @@ test('real production service worker caches and runs the pushbutton comparison o
   expect(runtimeWorkers.some(p => /worker-.*\.js/.test(p))).toBe(true);
   await page.getByRole('button', { name: 'Stop simulation', exact: true }).click();
   expect(await graph(page)).toEqual(lesson); expect(errors).toEqual([]);
+});
+
+test('real production service worker caches and runs the relay interlock lesson after offline reload', async ({ page, context }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/');
+  await page.locator('.file-feedback > summary').click();
+  await expect(page.getByText('Offline ready', { exact: false })).toBeVisible();
+  await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
+  const ownCachePaths = await page.evaluate(async () => {
+    const own = (await caches.keys()).filter(key => key.startsWith('independent-circuit-static-'));
+    return await Promise.all(own.map(async key => (await (await caches.open(key)).keys()).map(request => new URL(request.url).pathname)));
+  });
+  expect(ownCachePaths).toHaveLength(1);
+  expect(ownCachePaths[0], 'The active production cache must precache the explicit relay interlock lesson path').toContain(interlockAssetPath);
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Independent Circuit Editor' })).toBeVisible();
+  await page.locator('.file-feedback > summary').click();
+  await expect(page.getByText('Offline ready', { exact: false })).toBeVisible();
+  await inspectProject(page);
+  expect(await graph(page)).toMatchObject({ formatVersion: 4, sheets: [{ instances: [] }] });
+  await moreFiles(page);
+  const load = page.getByRole('button', { name: 'Load relay interlock lesson', exact: true });
+  await expect(load).toBeEnabled();
+  const response = page.waitForResponse(r => new URL(r.url()).pathname === interlockAssetPath, { timeout: 5_000 });
+  const prompt = page.waitForEvent('dialog', { timeout: 5_000 }).then(async dialog => {
+    const details = { type: dialog.type(), message: dialog.message(), defaultValue: dialog.defaultValue() };
+    const message = 'Unsaved or unconfirmed work. Type Save, Discard, or Cancel. Only APPLIED form changes are saved.';
+    if (details.type !== 'prompt' || details.message !== message || details.defaultValue !== 'Cancel') await dialog.dismiss();
+    expect(details).toEqual({ type: 'prompt', message, defaultValue: 'Cancel' });
+    await dialog.accept('Discard');
+  });
+  const [cachedLesson] = await Promise.all([response, prompt, load.click()]);
+  expect(cachedLesson.ok()).toBe(true);
+  expect(cachedLesson.fromServiceWorker()).toBe(true);
+  await expect(page.getByRole('heading', { name: 'Objects (9 symbols)', exact: true })).toBeVisible();
+  const lesson = await graph(page);
+  expect(lesson).toMatchObject({ projectId: 'project_ab_interlock', title: 'Relay interlock — sequential requests (ideal DC)',
+    formatVersion: 2, modelSet: { id: 'core.dc', version: 2 } });
+
+  const worker = page.waitForEvent('worker', { timeout: 5_000 });
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  expect((await worker).url()).toMatch(/\/assets\/worker-.*\.js$/);
+  await expect(page.getByRole('heading', { name: 'Simulation — Running', exact: true })).toBeVisible();
+  const requestA = lesson.devices.find(d => d.id === 'device_request_a')!.name;
+  async function lit(a: boolean) {
+    await expect(page.locator('[data-observable="lamp_a/lit"]')).toHaveText(new RegExp(`lit: ${a}$`));
+    await expect(page.locator('[data-observable="lamp_b/lit"]')).toHaveText(/lit: false$/);
+  }
+  await lit(false);
+  await page.getByRole('button', { name: `Set ${requestA} ON`, exact: true }).click();
+  await lit(true);
+  await page.getByRole('button', { name: `Set ${requestA} OFF`, exact: true }).click();
+  await lit(false);
+  await page.getByRole('button', { name: 'Stop simulation', exact: true }).click();
+  expect(await graph(page)).toEqual(lesson);
+  expect(errors).toEqual([]);
 });
 
 test('actual standalone SVG download parses hostile labels as inert text; design print hides authoring and overlays', async ({ page }) => {
