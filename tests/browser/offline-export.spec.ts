@@ -170,7 +170,7 @@ test('real production service worker caches and runs the relay interlock lesson 
   await page.locator('.file-feedback > summary').click();
   await expect(page.getByText('Offline ready', { exact: false })).toBeVisible();
   await inspectProject(page);
-  expect(await graph(page)).toMatchObject({ formatVersion: 4, sheets: [{ instances: [] }] });
+  expect(await graph(page)).toMatchObject({ formatVersion: 5, sheets: [{ instances: [] }] });
   await moreFiles(page);
   const load = page.getByRole('button', { name: 'Load relay interlock lesson', exact: true });
   await expect(load).toBeEnabled();

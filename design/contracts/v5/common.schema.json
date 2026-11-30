@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "modelSet": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "const": "core.dc"
+        },
+        "version": {
+          "const": 5
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "projectIdentity": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+        },
+        "revision": {
+          "$ref": "urn:circuit-editor:schema:common:1#/$defs/revision"
+        },
+        "modelSet": {
+          "$ref": "urn:circuit-editor:schema:common:5#/$defs/modelSet"
+        }
+      },
+      "required": [
+        "projectId",
+        "revision",
+        "modelSet"
+      ],
+      "additionalProperties": false
+    },
+    "device": {
+      "oneOf": [
+        {
+          "$ref": "urn:circuit-editor:schema:common:3#/$defs/device"
+        },
+        {
+          "$ref": "#/$defs/device_onDelayTimer"
+        }
+      ]
+    },
+    "instance": {
+      "$ref": "urn:circuit-editor:schema:common:1#/$defs/instance",
+      "properties": {
+        "definition": {
+          "properties": {
+            "id": {
+              "enum": [
+                "core.dc.supply",
+                "core.pushbutton.no",
+                "core.pushbutton.nc",
+                "core.relay.coil",
+                "core.relay.contact.no",
+                "core.relay.contact.nc",
+                "core.lamp",
+                "core.switch.spst",
+                "core.selector.ab.controller",
+                "core.selector.ab.contact",
+                "core.timer.ton.coil",
+                "core.timer.ton.contact.no",
+                "core.timer.ton.contact.nc"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "device_onDelayTimer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$"
+        },
+        "kind": {
+          "const": "onDelayTimer"
+        },
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        },
+        "initial": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "parameters",
+        "initial"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$id": "urn:circuit-editor:schema:common:5"
+}

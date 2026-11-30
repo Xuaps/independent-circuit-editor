@@ -1,6 +1,6 @@
 import { inputContractVersion, validateShapeBounded } from '../../contracts/validation';
 import { validateProject } from '../domain/project';
-import { getDefinition, maintainedSwitchId, selectorContactId, selectorControllerId, timedContactId, timerCoilId } from '../catalog';
+import { getDefinition, maintainedSwitchId, selectorContactId, selectorControllerId, timedContactId, timedNcContactId, timerCoilId } from '../catalog';
 import { portPosition, transformPoint } from '../domain/geometry';
 import { diagnostic, snapshot, type Diagnostic, type Operation, type Operations, type Project, type Result } from '../domain/types';
 import { decodeOperations } from '../persistence';
@@ -16,6 +16,7 @@ export function operationsFor(project: Project, operations: readonly Operation[]
     case 2: return snapshot({ format, formatVersion: 2, target: { ...target, modelSet: project.modelSet }, operations });
     case 3: return snapshot({ format, formatVersion: 3, target: { ...target, modelSet: project.modelSet }, operations });
     case 4: return snapshot({ format, formatVersion: 4, target: { ...target, modelSet: project.modelSet }, operations });
+    case 5: return snapshot({ format, formatVersion: 5, target: { ...target, modelSet: project.modelSet }, operations });
   }
 }
 export function validateOperations(input: unknown): Result<Operations> {
@@ -56,6 +57,7 @@ export function applyOperations(project: Project, input: unknown): Result<Applie
   const parametersTouched = new Map<string, number>(), namesTouched = new Map<string, number>(); const changes: Change[] = [];
   let firstUnsupportedSelector: { id: string; operationIndex: number } | undefined;
   let firstUnsupportedTimer: { id: string; operationIndex: number } | undefined;
+  let firstUnsupportedTimedNc: { id: string; operationIndex: number } | undefined;
   const deviceShape = (device: Project['devices'][number]) => validateShapeBounded('project', { ...project, devices: [device], sheets: project.sheets.map(s => ({ ...s, instances: [], wires: [], junctions: [], annotations: [] })) }, profile).valid;
   const footprint = (instance: Project['sheets'][number]['instances'][number] | undefined) => {
     if (!instance) return undefined;
@@ -107,6 +109,9 @@ export function applyOperations(project: Project, input: unknown): Result<Applie
         if (profile < 4 && !firstUnsupportedTimer &&
             (op.instance.definition.id === timerCoilId || op.instance.definition.id === timedContactId)) {
           firstUnsupportedTimer = { id, operationIndex: n };
+        }
+        if (profile < 5 && !firstUnsupportedTimedNc && op.instance.definition.id === timedNcContactId) {
+          firstUnsupportedTimedNc = { id, operationIndex: n };
         }
         sheet!.instances.push(structuredClone(op.instance) as Mutable<typeof op.instance>); break;
       case 'instance.bind': instance!.deviceId = op.deviceId; break;
@@ -237,5 +242,6 @@ export function applyOperations(project: Project, input: unknown): Result<Applie
     return { ok: false, category: 'invalid-document', diagnostics: [{ ...d, operationIndex }] };
   }
   if (firstUnsupportedTimer) return failure('UNKNOWN_DEFINITION', firstUnsupportedTimer.operationIndex, [firstUnsupportedTimer.id]);
+  if (firstUnsupportedTimedNc) return failure('UNKNOWN_DEFINITION', firstUnsupportedTimedNc.operationIndex, [firstUnsupportedTimedNc.id]);
   return { ok: true, value: snapshot({ project: final.value, changes }), diagnostics: [] };
 }

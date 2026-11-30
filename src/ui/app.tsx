@@ -4,7 +4,7 @@ import { projectGlyph } from './simulation/presentation';
 import { SimulationPanel, SimulationControls } from './simulation/panel';
 import { terminalKey } from '../core/compiler';
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { definitionsFor, getDefinition, maintainedSwitchId, selectorContactId, selectorControllerId, timedContactId, timerCoilId } from '../core/catalog';
+import { definitionsFor, getDefinition, isTimedContact, maintainedSwitchId, selectorContactId, selectorControllerId, timedContactId, timedNcContactId, timerCoilId } from '../core/catalog';
 import { endpointPosition } from '../core/domain/geometry';
 import type { Endpoint, Instance, Operation, Point, Transform } from '../core/domain/types';
 import { createLocalClient, type EditorClient, type Intent } from './editor/application';
@@ -13,8 +13,8 @@ import { FilePanel } from './files/panel';
 import { DesignScene, presentationText } from './export/design';
 import './styles/editor.css';
 
-const titles: Record<string, string> = { 'core.dc.supply': 'DC source', 'core.pushbutton.no': 'NO pushbutton', 'core.pushbutton.nc': 'NC pushbutton (Stop)', 'core.relay.coil': 'Relay coil', 'core.relay.contact.no': 'Relay NO contact', 'core.relay.contact.nc': 'Relay NC contact', 'core.lamp': 'Lamp', [maintainedSwitchId]: 'Maintained ON/OFF switch (SPST)', [selectorControllerId]: 'A/B selector (controller)', [selectorContactId]: 'Linked selector contact (2 terminals)', [timerCoilId]: 'On-delay timer coil (fixed 1 virtual second)', [timedContactId]: 'Timed NO contact (link to timer)' };
-const profileNames = { 1: 'Core v1 · 7 parts', 2: 'Expanded v2 · includes maintained switch', 3: 'Expanded v3 · includes A/B selector', 4: 'Expanded v4 · includes fixed on-delay timer' } as const;
+const titles: Record<string, string> = { 'core.dc.supply': 'DC source', 'core.pushbutton.no': 'NO pushbutton', 'core.pushbutton.nc': 'NC pushbutton (Stop)', 'core.relay.coil': 'Relay coil', 'core.relay.contact.no': 'Relay NO contact', 'core.relay.contact.nc': 'Relay NC contact', 'core.lamp': 'Lamp', [maintainedSwitchId]: 'Maintained ON/OFF switch (SPST)', [selectorControllerId]: 'A/B selector (controller)', [selectorContactId]: 'Linked selector contact (2 terminals)', [timerCoilId]: 'On-delay timer coil (fixed 1 virtual second)', [timedContactId]: 'Timed NO contact (link to timer)', [timedNcContactId]: 'Timed NC contact (link to timer)' };
+const profileNames = { 1: 'Core v1 · 7 parts', 2: 'Expanded v2 · includes maintained switch', 3: 'Expanded v3 · includes A/B selector', 4: 'Expanded v4 · includes fixed on-delay timer', 5: 'Expanded v5 · includes Timed NC contact' } as const;
 const snap = (n: number) => Math.max(-999900, Math.min(999900, Math.round(n / 10) * 10));
 type QuarterTurn = -90 | 90;
 const rotateQuarterTurn = (rotation: Transform['rotation'], delta: QuarterTurn) => ((rotation + delta + 360) % 360) as Transform['rotation'];
@@ -37,6 +37,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   const missingSwitch = profile === 1 && query && matchesPart(maintainedSwitchId);
   const missingSelector = profile < 3 && query && (matchesPart(selectorControllerId) || matchesPart(selectorContactId));
   const missingTimer = profile < 4 && query && (matchesPart(timerCoilId) || matchesPart(timedContactId));
+  const missingTimedNc = profile < 5 && query && matchesPart(timedNcContactId);
   const [position, setPosition] = useState<Point>({ x: 100, y: 100 }), [wireStart, setWireStart] = useState<Endpoint | null>(null);
   const [notice, setNotice] = useState('Blank project. Choose a palette item, then place on canvas or use Place at coordinates.'), [issues, setIssues] = useState<readonly import('../core/domain/types').Diagnostic[]>([]);
   const [inspect, setInspect] = useState(false), [annotation, setAnnotation] = useState('Note');
@@ -61,7 +62,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   })) : [];
   const unassignedRelayContacts = unassignedContacts(['core.relay.contact.no', 'core.relay.contact.nc']);
   const unassignedSelectorContacts = unassignedContacts([selectorContactId]);
-  const unassignedTimers = unassignedContacts([timerCoilId, timedContactId]);
+  const unassignedTimers = unassignedContacts([timerCoilId, timedContactId, timedNcContactId]);
   const timerOwnerIssues = faultedWithoutRuntime ? preflight.flatMap(d => {
     if (d.code !== 'MISSING_CONTROLLER' && d.code !== 'DUPLICATE_CONTROLLER') return [];
     const device = project.devices.find(o => o.id === d.objectIds[0] && o.kind === 'onDelayTimer');
@@ -165,7 +166,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     }
   }}>
     <header className="project-bar">
-      <div className="project-identity"><h1>Independent Circuit Editor</h1><strong>{project.title}</strong><p>{profileNames[profile]}</p>{profile < 4 && <p className="muted">Older profile · supported in this release; no conversion.</p>}<p data-testid="design-status">{view.dirty ? 'Unsaved changes' : 'Content baseline unchanged'} · revision {project.revision}</p></div>
+      <div className="project-identity"><h1>Independent Circuit Editor</h1><strong>{project.title}</strong><p>{profileNames[profile]}</p>{profile < 5 && <p className="muted">Older profile · supported in this release; no conversion.</p>}<p data-testid="design-status">{view.dirty ? 'Unsaved changes' : 'Content baseline unchanged'} · revision {project.revision}</p></div>
       <nav className="section-links" aria-label="Editor sections"><a href="#build">Build</a><a href="#drawing">Drawing</a><a href="#inspector">Inspector</a></nav>
       <FilePanel client={client} lock={setFileBusy} replaced={() => { cancel(); setSelection([]); setIssues([]); setViewport(circuitViewport(client.getSnapshot().design)); }}/>
       <SimulationControls client={client} view={view} busy={fileBusy} actuation={actuation}/>
@@ -173,11 +174,12 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     <div className="workspace authoring" inert={fileBusy}>
       <aside id="build" className="palette-panel" aria-label="Palette and objects" tabIndex={-1}><fieldset disabled={view.mode !== 'Editing'}><h2>Build</h2><p className="muted">Click a part → place repeatedly</p>
         <details className="palette-search"><summary>Find a part</summary><label>Search definitions<input value={search} onChange={e => setSearch(e.target.value)}/></label>
-          {(missingSwitch || missingSelector || missingTimer) && <p className="muted">
-            {missingSwitch && 'The maintained switch is available in v2, v3 and v4. '}
-            {missingSelector && 'A/B selector parts are available in v3 and v4. '}
-            {missingTimer && 'Fixed on-delay timer parts are available only in v4. '}
-            Choose New for a separate Expanded v4 design. This replaces this tab’s design without converting it.
+          {(missingSwitch || missingSelector || missingTimer || missingTimedNc) && <p className="muted">
+            {missingSwitch && 'The maintained switch is available in v2, v3, v4 and v5. '}
+            {missingSelector && 'A/B selector parts are available in v3, v4 and v5. '}
+            {missingTimer && 'The on-delay timer coil and Timed NO contact are available in v4 and v5. '}
+            {missingTimedNc && 'The Timed NC contact is available only in v5. '}
+            Choose New for a separate Expanded v5 design. This replaces this tab’s design without converting it.
             Save or verify a downloaded copy of your current design first. Download is not confirmation.
             For unsaved or unconfirmed work, New asks you to Save, Discard, or Cancel.
           </p>}
@@ -284,7 +286,7 @@ function InstanceInspector({ instance: i, project, send, select }: { instance: I
   return <><h3 className="selected-name">{device?.name ?? 'Unassigned'}{i.label ? ` · ${i.label}` : ''}</h3><p className="muted">{titles[i.definition.id]} · selected symbol</p><details><summary>Technical identity</summary><p>Instance ID: <code>{i.id}</code></p><p>Device ID: <code>{i.deviceId ?? 'Unassigned (blocks Run)'}</code></p></details>
     <form onSubmit={e => { const d = form(e); void send({ kind: 'apply', operations: [{ op: 'instance.bind', instanceId: i.id, deviceId: String(d.get('device')) || null }] }); }}><label>Bound device<select name="device" defaultValue={i.deviceId ?? ''}><option value="">Unassigned</option>{project.devices.filter(d => d.kind === def.deviceKind).map(d => <option value={d.id} key={d.id}>{d.name} · {d.kind}</option>)}</select></label><button>Apply binding</button></form>
     {def.id === selectorContactId && <p className="muted">Binding shares the controller’s selector position, not its wiring. Choose the intended selector under Bound device, then Apply binding.</p>}
-    {def.id === timedContactId && <p className="muted">Binding shares timer state, not wiring. Choose the intended timer under Bound device, then Apply binding.</p>}
+    {isTimedContact(def.id) && <p className="muted">Binding shares timer state, not wiring. Choose the intended timer under Bound device, then Apply binding.</p>}
     {device && def.role === 'observer' && project.sheets[0]!.instances.filter(x => x.deviceId === device.id && x.definition.id === 'core.relay.coil').map(x => <button key={x.id} onClick={() => select([x.id])}>Show {device.name} coil</button>)}
     {device && <><details><summary>Device settings and linked symbols</summary><form onSubmit={e => { const d = form(e); void send({ kind: 'apply', operations: [{ op: 'device.rename', deviceId: device.id, name: String(d.get('name')) }] }); }}><label>Device name<input name="name" defaultValue={device.name}/></label><p className="muted">Name: a letter followed by up to 31 letters, digits, _ or -. Use the symbol label for free text.</p><button>Rename device</button></form>
       <button onClick={() => select(project.sheets[0]!.instances.filter(x => x.deviceId === device.id).map(x => x.id))}>{device.kind === 'selectorAB' ? 'Select linked selector symbols' : device.kind === 'onDelayTimer' ? 'Select linked timer symbols' : 'Select linked coil / contacts'}</button>
