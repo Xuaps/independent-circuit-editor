@@ -95,7 +95,7 @@ test('More files guards the separate relay interlock lesson and its v2 worker de
   });
   await page.addInitScript(() => { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }); });
   await open(page);
-  expect(await graph(page)).toMatchObject({ title: 'Untitled circuit', revision: 0, formatVersion: 4, modelSet: { id: 'core.dc', version: 4 },
+  expect(await graph(page)).toMatchObject({ title: 'Untitled circuit', revision: 0, formatVersion: 5, modelSet: { id: 'core.dc', version: 5 },
     sheets: [{ instances: [], wires: [], junctions: [], annotations: [] }] });
   await expect(page.getByText('Or explore a working circuit: More files → Load example.', { exact: true })).toBeVisible();
   await moreFiles(page);

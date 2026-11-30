@@ -41,6 +41,10 @@ test('boundary gate rejects static, reexport, dynamic, host and package leaks', 
     assert.deepEqual(checkSource('src/cli/index.ts', "import '../hosts/node/files'"), []);
     assert.deepEqual(checkSource('src/hosts/node/files.ts', "import './other'; import '../../core/persistence'; import '../../contracts/validation'; import fs from 'node:fs'"), []);
     assert.ok(checkSource('src/cli/index.ts', "import '../hosts/browser/files'").length);
+    assert.deepEqual(checkSource('src/contracts/validation.ts', "import '../../design/contracts/v5/project.schema.json'; import '../../design/contracts/v5/core.dc.profile.json'"), []);
+    assert.ok(checkSource('src/contracts/validation.ts', "import '../../design/contracts/v5/other.schema.json'").length);
+    assert.ok(checkSource('src/contracts/validation.ts', "import '../../design/contracts/v6/project.schema.json'").length);
+    assert.ok(checkSource('src/core/example.ts', "import '../../design/contracts/v5/project.schema.json'").length);
     assert.deepEqual(checkRepository(), []);
     console.log('boundary negative and positive fixtures passed');
   `], { encoding: 'utf8' });

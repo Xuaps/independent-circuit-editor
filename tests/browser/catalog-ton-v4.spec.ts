@@ -6,8 +6,9 @@ import type { Frame } from '../../src/core/engine';
 import { blankV2, controllerDefinition } from '../fixtures/catalog-selector-lessons';
 import { selectorV3Witness } from '../fixtures/catalog-v3-witness';
 import {
-  timedNo, tonArmed, tonChannels, tonCoil, tonDone, tonInput, tonOff, tonProfile, tonScenario, type TonIds, type TonState,
+  timedNo, tonArmed, tonBlank, tonChannels, tonCoil, tonDone, tonInput, tonOff, tonScenario, type TonIds, type TonState,
 } from '../fixtures/catalog-ton-lesson';
+import { timedNcProfile } from '../fixtures/catalog-timed-nc-v5';
 import { bind, connect, graph, open, place, reveal, runtimeMenu } from './helpers/authoring';
 
 const coilName = 'On-delay timer coil (fixed 1 virtual second)';
@@ -42,7 +43,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const version of [1, 2, 3]) {
-  test(`v${version} timer search is passive; Cancel preserves the draft, Discard opens separate blank v4`, async ({ page }) => {
+  test(`v${version} timer search is passive; Cancel preserves the draft, Discard opens separate blank v5`, async ({ page }) => {
     const bytes = version === 1 ? await readFile('examples/p0/selfhold.circuit.json')
       : Buffer.from(JSON.stringify(version === 2 ? blankV2 : selectorV3Witness().design));
     await open(page);
@@ -57,7 +58,7 @@ for (const version of [1, 2, 3]) {
       await search.fill(query);
       await expect(tile(page, coilName)).toHaveCount(0);
       await expect(tile(page, contactName)).toHaveCount(0);
-      const guidance = palette(page).getByText(/\bv4\b/i).filter({ visible: true });
+      const guidance = palette(page).getByText(/expanded v5/i).filter({ visible: true });
       await expect(guidance, 'known timer search explains the separate New path').toBeVisible();
       await expect(guidance).toHaveText(/\bNew\b.*\bthis tab\b.*without converting.*save or verify a downloaded copy.*download.*not.*confirmation/i);
       await expect(guidance.getByRole('button')).toHaveCount(0);
@@ -69,10 +70,10 @@ for (const version of [1, 2, 3]) {
     expect(await graph(page)).toEqual(draft);
     await replace(page, 'Discard', () => button(page, 'New').click());
     const fresh = await graph(page);
-    expect(fresh).toMatchObject({ ...tonProfile, revision: 0, devices: [] });
+    expect(fresh).toMatchObject({ ...timedNcProfile, revision: 0, devices: [] });
     expect(fresh.projectId).not.toBe(draft.projectId);
     expect(fresh.sheets[0]).toMatchObject({ instances: [], wires: [], junctions: [], annotations: [] });
-    await expect(profile(page)).toContainText(/\bv4\b.*fixed on-delay/i);
+    await expect(profile(page)).toContainText(/\bv5\b/i);
     for (const [query, expected] of [['on-delay timer', coilName], ['timed NO contact', contactName]] as const) {
       await search.fill(query);
       await expect(tile(page, expected)).toBeEnabled();
@@ -84,16 +85,16 @@ test.describe('catalog find natural-spacing', () => {
   test.use({ serviceWorkers: 'block' });
 
   const parts = [
-    { query: 'on delay', title: coilName, id: tonCoil, availability: 'Fixed on-delay timer parts are available only in v4.' },
-    { query: 'a b selector', title: 'A/B selector (controller)', id: controllerDefinition, availability: 'A/B selector parts are available in v3 and v4.' },
-    { query: 'on off', title: 'Maintained ON/OFF switch (SPST)', id: 'core.switch.spst', availability: 'The maintained switch is available in v2, v3 and v4.' },
+    { query: 'on delay', title: coilName, id: tonCoil, availability: 'The on-delay timer coil and Timed NO contact are available in v4 and v5.' },
+    { query: 'a b selector', title: 'A/B selector (controller)', id: controllerDefinition, availability: 'A/B selector parts are available in v3, v4 and v5.' },
+    { query: 'on off', title: 'Maintained ON/OFF switch (SPST)', id: 'core.switch.spst', availability: 'The maintained switch is available in v2, v3, v4 and v5.' },
   ] as const;
 
   async function openSearch(page: Page) {
     await reveal(page, 'Find a part');
     const search = page.getByLabel('Search definitions', { exact: true });
     const tiles = palette(page).locator('.palette').getByRole('button');
-    const guidance = palette(page).getByText('Choose New for a separate Expanded v4 design.');
+    const guidance = palette(page).getByText('Choose New for a separate Expanded v5 design.');
     const catalog = await tiles.allTextContents();
     const snapshot = async () => ({
       design: await graph(page),
@@ -119,7 +120,8 @@ test.describe('catalog find natural-spacing', () => {
 
   test('v4 filters to the matching available tile', async ({ page }) => {
     await open(page);
-    expect(await graph(page)).toMatchObject(tonProfile);
+    await replace(page, 'Discard', () => upload(page, Buffer.from(JSON.stringify(tonBlank))));
+    expect(await graph(page)).toEqual(tonBlank);
     const { search, tiles, clearAndCheck } = await openSearch(page);
     const expectOnlyPart = async (query: string, title: string) => {
       await search.fill(query);
@@ -144,7 +146,7 @@ test.describe('catalog find natural-spacing', () => {
     const expectUnavailable = async (query: string, availability: string) => {
       await search.fill(query);
       await expect(guidance, `search "${query}" shows availability guidance`).toBeVisible();
-      await expect(guidance).toContainText(`${availability} Choose New for a separate Expanded v4 design. This replaces this tab’s design without converting it.`);
+      await expect(guidance).toContainText(`${availability} Choose New for a separate Expanded v5 design. This replaces this tab’s design without converting it.`);
       await expect(guidance.getByRole('button')).toHaveCount(0);
       await expect(tiles).toHaveCount(0);
     };
@@ -160,9 +162,10 @@ test.describe('catalog find natural-spacing', () => {
   });
 });
 
-test('browser worker commits bound TON power, automatic expiry and release independently; downloads design only', async ({ page }) => {
+test('v4 browser worker commits bound TON power, automatic expiry and release independently; downloads design only', async ({ page }) => {
   await open(page);
-  expect(await graph(page), 'a fresh browser design uses the v4 fixed on-delay profile').toMatchObject(tonProfile);
+  await replace(page, 'Discard', () => upload(page, Buffer.from(JSON.stringify(tonBlank))));
+  expect(await graph(page), 'explicitly opening v4 preserves the fixed on-delay profile').toEqual(tonBlank);
   await expect(profile(page)).toContainText(/\bv4\b.*fixed on-delay/i);
   const source = await place(page, 'DC source', 100, 280);
   const switchName = await palette(page).getByRole('button', { name: /maintained.*switch|switch.*SPST/i }).innerText();

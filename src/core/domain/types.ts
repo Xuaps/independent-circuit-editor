@@ -19,13 +19,14 @@ export type Wire = Readonly<{ id: string; from: Endpoint; to: Endpoint; waypoint
 export type Annotation = Readonly<{ id: string; position: Point; text: string }>;
 export type Page = Readonly<{ width: number; height: number; unit: 'du' }>;
 export type Sheet = Readonly<{ id: string; name: string; page: Page; instances: readonly Instance[]; junctions: readonly Junction[]; wires: readonly Wire[]; annotations: readonly Annotation[] }>;
-export type ProfileVersion = 1 | 2 | 3 | 4;
+export type ProfileVersion = 1 | 2 | 3 | 4 | 5;
 export type ModelSet<V extends ProfileVersion = ProfileVersion> = Readonly<{ id: 'core.dc'; version: V }>;
 export type Project = Readonly<{ format: 'circuit-project'; projectId: string; revision: number; title: string; devices: readonly Device[]; sheets: readonly Sheet[] }> & (
   | Readonly<{ formatVersion: 1; modelSet: ModelSet<1> }>
   | Readonly<{ formatVersion: 2; modelSet: ModelSet<2> }>
   | Readonly<{ formatVersion: 3; modelSet: ModelSet<3> }>
-  | Readonly<{ formatVersion: 4; modelSet: ModelSet<4> }>);
+  | Readonly<{ formatVersion: 4; modelSet: ModelSet<4> }>
+  | Readonly<{ formatVersion: 5; modelSet: ModelSet<5> }>);
 export type Operation =
  | Readonly<{ op: 'device.create'; device: Device }>
  | Readonly<{ op: 'device.rename'; deviceId: string; name: string }>
@@ -49,7 +50,8 @@ export type Operations = Readonly<{ format: 'circuit-operations'; operations: re
   | Readonly<{ formatVersion: 1; target: OperationTarget }>
   | Readonly<{ formatVersion: 2; target: OperationTarget & Readonly<{ modelSet: ModelSet<2> }> }>
   | Readonly<{ formatVersion: 3; target: OperationTarget & Readonly<{ modelSet: ModelSet<3> }> }>
-  | Readonly<{ formatVersion: 4; target: OperationTarget & Readonly<{ modelSet: ModelSet<4> }> }>);
+  | Readonly<{ formatVersion: 4; target: OperationTarget & Readonly<{ modelSet: ModelSet<4> }> }>
+  | Readonly<{ formatVersion: 5; target: OperationTarget & Readonly<{ modelSet: ModelSet<5> }> }>);
 export type ObservableValue = Readonly<{ quality: 'known'; value: Scalar }> | Readonly<{ quality: 'unknown' | 'unsupported' | 'faulted'; code: string }>;
 export type ProbeTarget = Readonly<{ kind: 'device' | 'instance'; id: string }>;
 export type Probe = Readonly<{ atMs: number; target: ProbeTarget; observable: string }>;

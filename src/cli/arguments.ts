@@ -1,7 +1,8 @@
 export const commands = ['library.list', 'library.describe', 'new', 'inspect', 'validate', 'edit.apply', 'simulate', 'verify'] as const;
 export type Command = typeof commands[number];
+type ExplicitModelSetVersion = 2 | 3 | 4 | 5;
 export class ArgumentError extends Error {
-  constructor(message: string, readonly negotiatedVersion?: 2 | 3 | 4) { super(message); }
+  constructor(message: string, readonly negotiatedVersion?: ExplicitModelSetVersion) { super(message); }
 }
 const specs = new Map<Command, { positional: number; flags: readonly string[]; required: readonly string[] }>([
   ['library.list', { positional: 0, flags: ['model-set'], required: [] }],
@@ -36,7 +37,7 @@ export function parse(command: Command, args: readonly string[]) {
     } else positional.push(arg);
   }
   const modelSet = flags.get('model-set');
-  const negotiatedVersion: 2 | 3 | 4 | undefined = modelSet === 'core.dc:2' ? 2 : modelSet === 'core.dc:3' ? 3 : modelSet === 'core.dc:4' ? 4 : undefined;
+  const negotiatedVersion: ExplicitModelSetVersion | undefined = modelSet === 'core.dc:2' ? 2 : modelSet === 'core.dc:3' ? 3 : modelSet === 'core.dc:4' ? 4 : modelSet === 'core.dc:5' ? 5 : undefined;
   if (modelSet !== undefined && negotiatedVersion === undefined) throw new ArgumentError('Unsupported model set');
   if (positional.length !== spec.positional || spec.required.some(k => !flags.has(k))) throw new ArgumentError('Missing or extra arguments', negotiatedVersion);
   if (command === 'validate' && !['document', 'run'].includes(flags.get('scope')!)) throw new ArgumentError('Invalid scope');

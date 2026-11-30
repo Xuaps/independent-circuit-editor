@@ -2,6 +2,7 @@ import metadata from '../../design/contracts/v1/core.dc.profile.json';
 import expanded from '../../design/contracts/v2/core.dc.profile.json';
 import selector from '../../design/contracts/v3/core.dc.profile.json';
 import timer from '../../design/contracts/v4/core.dc.profile.json';
+import timedNc from '../../design/contracts/v5/core.dc.profile.json';
 import { validateShape, type ContractVersion } from './validation';
 type DeepReadonly<T> = T extends object ? { readonly [P in keyof T]: DeepReadonly<T[P]> } : T;
 export type LimitedMetadataProfile = DeepReadonly<typeof metadata>;
@@ -19,17 +20,20 @@ export const limitedMetadata: LimitedMetadataProfile = checkedProfile(metadata, 
 const expandedMetadata = checkedProfile(expanded, 2);
 const selectorMetadata = checkedProfile(selector, 3);
 const timerMetadata = checkedProfile(timer, 4);
+const timedNcMetadata = checkedProfile(timedNc, 5);
 export function metadataFor(version: 1): LimitedMetadataProfile;
 export function metadataFor(version: 2): typeof expandedMetadata;
 export function metadataFor(version: 3): typeof selectorMetadata;
 export function metadataFor(version: 4): typeof timerMetadata;
-export function metadataFor(version: ContractVersion): LimitedMetadataProfile | typeof expandedMetadata | typeof selectorMetadata | typeof timerMetadata;
+export function metadataFor(version: 5): typeof timedNcMetadata;
+export function metadataFor(version: ContractVersion): LimitedMetadataProfile | typeof expandedMetadata | typeof selectorMetadata | typeof timerMetadata | typeof timedNcMetadata;
 export function metadataFor(version: ContractVersion) {
   switch (version) {
     case 1: return limitedMetadata;
     case 2: return expandedMetadata;
     case 3: return selectorMetadata;
     case 4: return timerMetadata;
+    case 5: return timedNcMetadata;
   }
 }
 

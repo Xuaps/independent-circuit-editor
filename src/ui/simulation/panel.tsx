@@ -1,4 +1,4 @@
-import { maintainedSwitchId, selectorControllerId, timedContactId, timerCoilId } from '../../core/catalog';
+import { isTimedContact, maintainedSwitchId, selectorControllerId, timedNcContactId, timerCoilId } from '../../core/catalog';
 import { channel, knownBoolean } from './presentation';
 import type { Actuation } from './actuation';
 import type { EditorClient, EditorView } from '../editor/application';
@@ -26,7 +26,7 @@ export function SimulationPanel({ client, view, select, actuation, missingDcSour
   const instances = view.design.sheets.flatMap(s => s.instances);
   const switches = instances.filter(i => i.definition.id === maintainedSwitchId);
   const selectors = instances.filter(i => i.definition.id === selectorControllerId);
-  const timers = instances.filter(i => i.definition.id === timerCoilId || i.definition.id === timedContactId);
+  const timers = instances.filter(i => i.definition.id === timerCoilId || isTimedContact(i.definition.id));
   const canSet = view.mode === 'Running' || view.mode === 'Paused';
   const pendingBySwitch = new Map<string, { count: number; last: 'ON' | 'OFF' }>();
   const pendingBySelector = new Map<string, { count: number; last: 'A' | 'B' }>();
@@ -109,16 +109,17 @@ export function SimulationPanel({ client, view, select, actuation, missingDcSour
       <p>Delay completes after 1,000 uninterrupted virtual ms of coil power. Pause freezes virtual time; Step advances it and applies due changes.</p>
       {timers.map(i => {
         const coil = i.definition.id === timerCoilId;
+        const contactName = i.definition.id === timedNcContactId ? 'Timed NC' : 'Timed NO';
         const name = view.design.devices.find(d => d.id === i.deviceId)?.name ?? 'Unassigned';
         const value = runtime && knownBoolean(channel(runtime, 'instance', i.id, coil ? 'powered' : 'closed'));
         const done = runtime && knownBoolean(channel(runtime, 'device', i.deviceId, 'done'));
         const nameId = `timer-symbol-${i.id}`;
         return <div key={i.id} role="group" aria-labelledby={nameId}>
-          <h4 id={nameId}>{name} · {coil ? 'On-delay coil' : 'Timed NO'}{i.label && ` · ${i.label}`}</h4>
+          <h4 id={nameId}>{name} · {coil ? 'On-delay coil' : contactName}{i.label && ` · ${i.label}`}</h4>
           {coil ? <>
             <p role="status">Coil: {value === true ? 'Powered' : value === false ? 'Not powered' : 'Unavailable'}</p>
             <p role="status">Delay complete: {done === true ? 'Yes' : done === false ? 'No' : 'Unavailable'}</p>
-          </> : <p role="status">Timed NO contact: {value === true ? 'Closed' : value === false ? 'Open' : 'Unavailable'}</p>}
+          </> : <p role="status">{contactName} contact: {value === true ? 'Closed' : value === false ? 'Open' : 'Unavailable'}</p>}
         </div>;
       })}
     </section>}
