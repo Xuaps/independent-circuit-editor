@@ -31,7 +31,14 @@ const wireRouteGrid = 10;
 export function App({ client: supplied }: { client?: EditorClient }) {
   const [client] = useState(() => supplied ?? createLocalClient());
   const [fileBusy, setFileBusy] = useState(false);
+  const [pageDimensionsReplacementEpoch, setPageDimensionsReplacementEpoch] = useState(0);
   const view = useSyncExternalStore(client.subscribe, client.getSnapshot), project = view.design, sheet = project.sheets[0]!;
+  const pageWidthInput = useRef<HTMLInputElement>(null), pageHeightInput = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    // Reseed the uncontrolled form without replacing the input that may still own focus.
+    if (pageWidthInput.current) pageWidthInput.current.value = String(sheet.page.width);
+    if (pageHeightInput.current) pageHeightInput.current.value = String(sheet.page.height);
+  }, [pageDimensionsReplacementEpoch, sheet.id, sheet.page.width, sheet.page.height]);
   const actuation = useActuation(client, view);
   const [selection, setSelection] = useState<string[]>([]), [tool, setTool] = useState('select'), [search, setSearch] = useState('');
   const profile = project.modelSet.version, placement = getDefinition(tool, 1, profile);
@@ -274,7 +281,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     <header className="project-bar">
       <div className="project-identity"><h1>Independent Circuit Editor</h1><strong>{project.title}</strong><p>{profileNames[profile]}</p>{profile < 5 && <p className="muted">Older profile · supported in this release; no conversion.</p>}<p data-testid="design-status">{view.dirty ? 'Unsaved changes' : 'Content baseline unchanged'} · revision {project.revision}</p></div>
       <nav className="section-links" aria-label="Editor sections"><a href="#build">Build</a><a href="#drawing">Drawing</a><a href="#inspector">Inspector</a></nav>
-      <FilePanel client={client} lock={lockFiles} replaced={() => { cancel(); setSelection([]); setIssues([]); setViewport(circuitViewport(client.getSnapshot().design)); }}/>
+      <FilePanel client={client} lock={lockFiles} replaced={() => { cancel(); setSelection([]); setIssues([]); setViewport(circuitViewport(client.getSnapshot().design)); setPageDimensionsReplacementEpoch(epoch => epoch + 1); }}/>
       <SimulationControls client={client} view={view} busy={fileBusy} actuation={actuation}/>
     </header>
     <div className="workspace authoring" inert={fileBusy}>
@@ -385,7 +392,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
           <form onSubmit={e => { const d = form(e), endpoint = endpointSelect(String(d.get('endpoint'))); if (endpoint) void send({ kind: 'join', wireId: selectedWire.id, side: d.get('side') as 'from' | 'to', endpoint }); }}><label>Wire end<select name="side"><option>from</option><option>to</option></select></label><label>Join endpoint<select name="endpoint">{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label><button>Join selected wire end</button></form>
           <button onClick={() => void send({ kind: 'detach', wireId: selectedWire.id, side: 'from' })}>Detach from end</button><button onClick={() => void send({ kind: 'detach', wireId: selectedWire.id, side: 'to' })}>Detach to end</button>
         </section>}
-        </details><details><summary>Page dimensions</summary><form onSubmit={e => { const d = form(e); void send({ kind: 'apply', operations: [{ op: 'page.replace', sheetId: sheet.id, page: { width: number(d, 'width'), height: number(d, 'height'), unit: 'du' } }] }); }}><label>Page width<input name="width" type="number" defaultValue={sheet.page.width}/></label><label>Page height<input name="height" type="number" defaultValue={sheet.page.height}/></label><button>Apply page</button></form></details>
+        </details><details><summary>Page dimensions</summary><form onSubmit={e => { const d = form(e); void send({ kind: 'apply', operations: [{ op: 'page.replace', sheetId: sheet.id, page: { width: number(d, 'width'), height: number(d, 'height'), unit: 'du' } }] }); }}><label>Page width<input ref={pageWidthInput} name="width" type="number" defaultValue={sheet.page.width}/></label><label>Page height<input ref={pageHeightInput} name="height" type="number" defaultValue={sheet.page.height}/></label><button>Apply page</button></form></details>
 
         {selection.length > 0 && <fieldset className="selection-actions" disabled={view.mode !== 'Editing'}>
           <button onClick={() => transformSelection({ rotationDelta: -90 })}>Rotate left 90°</button>
