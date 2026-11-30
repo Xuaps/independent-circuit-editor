@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:circuit-editor:schema:project:5",
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "circuit-project"
+    },
+    "formatVersion": {
+      "const": 5
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+    },
+    "revision": {
+      "$ref": "urn:circuit-editor:schema:common:1#/$defs/revision"
+    },
+    "modelSet": {
+      "$ref": "urn:circuit-editor:schema:common:5#/$defs/modelSet"
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:circuit-editor:schema:common:5#/$defs/device"
+      },
+      "minItems": 0,
+      "maxItems": 2000
+    },
+    "sheets": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:circuit-editor:schema:common:1#/$defs/sheet",
+        "properties": {
+          "instances": {
+            "items": {
+              "$ref": "urn:circuit-editor:schema:common:5#/$defs/instance"
+            }
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 1
+    }
+  },
+  "required": [
+    "format",
+    "formatVersion",
+    "projectId",
+    "revision",
+    "modelSet",
+    "title",
+    "devices",
+    "sheets"
+  ],
+  "additionalProperties": false
+}

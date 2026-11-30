@@ -1,4 +1,4 @@
-import { definitionsFor, getDefinition, maintainedSwitchId, selectorContactId, selectorControllerId, timedContactId, timerCoilId, type Definition, type DefinitionId } from '../catalog';
+import { definitionsFor, getDefinition, maintainedSwitchId, selectorContactId, selectorControllerId, timedContactId, timedNcContactId, timerCoilId, type Definition, type DefinitionId } from '../catalog';
 import { freeze, type ObservableValue, type ProfileVersion } from '../domain/types';
 export type ActionName = 'press' | 'release' | 'setOn' | 'setOff' | 'selectA' | 'selectB';
 /** Trusted models consume one solved element input; never solve or publish themselves. */
@@ -47,7 +47,10 @@ const timerCoil = register(timerCoilId, {
 const timedContact = register(timedContactId, {
   initialize: () => false, transition: held, closure: no, instanceValues: closed => ({ closed }),
 }, 4);
-const registry = new Map([...entries, maintainedSwitch, selectorController, selectorContact, timerCoil, timedContact].map(m => [m.definition.id, m]));
+const timedNcContact = register(timedNcContactId, {
+  initialize: () => false, transition: held, closure: nc, instanceValues: done => ({ closed: nc(done) }),
+}, 5);
+const registry = new Map([...entries, maintainedSwitch, selectorController, selectorContact, timerCoil, timedContact, timedNcContact].map(m => [m.definition.id, m]));
 export const models: readonly Model[] = freeze(entries);
 export function getModel(id: string, version = 1, profile: ProfileVersion = 1): Model | undefined {
   const definition = getDefinition(id, version, profile);
@@ -55,6 +58,6 @@ export function getModel(id: string, version = 1, profile: ProfileVersion = 1): 
 }
 export const known = (value: boolean): ObservableValue => ({ quality: 'known', value });
 // Coverage is enforced against each catalog, not a second externally loadable library.
-for (const profile of [1, 2, 3, 4] as const) {
+for (const profile of [1, 2, 3, 4, 5] as const) {
   if (definitionsFor(profile).some(d => !getModel(d.id, d.version, profile))) throw new Error('Trusted model coverage invariant');
 }

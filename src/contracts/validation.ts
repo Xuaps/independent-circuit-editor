@@ -24,6 +24,12 @@ import operationsV4 from '../../design/contracts/v4/operations.schema.json';
 import scenarioV4 from '../../design/contracts/v4/scenario.schema.json';
 import profileV4 from '../../design/contracts/v4/profile.schema.json';
 import responseV4 from '../../design/contracts/v4/response.schema.json';
+import commonV5 from '../../design/contracts/v5/common.schema.json';
+import projectV5 from '../../design/contracts/v5/project.schema.json';
+import operationsV5 from '../../design/contracts/v5/operations.schema.json';
+import scenarioV5 from '../../design/contracts/v5/scenario.schema.json';
+import profileV5 from '../../design/contracts/v5/profile.schema.json';
+import responseV5 from '../../design/contracts/v5/response.schema.json';
 import hostError from './host-error.schema.json';
 
 // common is a definition container, not a constrained input document.
@@ -31,8 +37,9 @@ const schemas = { project, operations, scenario, profile, response, hostError };
 const schemasV2 = { project: projectV2, operations: operationsV2, scenario: scenarioV2, profile: profileV2, response: responseV2 };
 const schemasV3 = { project: projectV3, operations: operationsV3, scenario: scenarioV3, profile: profileV3, response: responseV3 };
 const schemasV4 = { project: projectV4, operations: operationsV4, scenario: scenarioV4, profile: profileV4, response: responseV4 };
+const schemasV5 = { project: projectV5, operations: operationsV5, scenario: scenarioV5, profile: profileV5, response: responseV5 };
 export type ContractKind = keyof typeof schemas;
-export type ContractVersion = 1 | 2 | 3 | 4;
+export type ContractVersion = 1 | 2 | 3 | 4 | 5;
 // A shape-validation token, NOT a complete domain interface. T02 owns domain
 // types and hostile-input decoding. Callers must not cast this into a model.
 declare const validatedShape: unique symbol;
@@ -54,11 +61,12 @@ function register<S extends Record<string, { $id: string }>>(registry: Ajv2020, 
     return [kind, validator];
   })) as Record<keyof S, ValidateFunction>;
 }
-ajv.addSchema(common).addSchema(commonV2).addSchema(commonV3).addSchema(commonV4);
+ajv.addSchema(common).addSchema(commonV2).addSchema(commonV3).addSchema(commonV4).addSchema(commonV5);
 const validators = register(ajv, schemas);
 const validatorsV2 = register(ajv, schemasV2);
 const validatorsV3 = register(ajv, schemasV3);
 const validatorsV4 = register(ajv, schemasV4);
+const validatorsV5 = register(ajv, schemasV5);
 
 export function validateCommonValue(kind: 'observableValue' | 'diagnostic', data: unknown): { valid: boolean; errors: readonly ErrorObject[] } {
   const validator = ajv.getSchema(`${common.$id}#/$defs/${kind}`);
@@ -70,7 +78,7 @@ export function validateCommonValue(kind: 'observableValue' | 'diagnostic', data
 /** Already-decoded bounded data only. No parsing, cloning or semantic validation. */
 export function validateShape<K extends ContractKind>(kind: K, data: unknown, version: ContractVersion = 1): ShapeResult<K> {
   // Reject unsupported kinds at runtime too (JavaScript/unchecked callers).
-  const available: Partial<Record<ContractKind, ValidateFunction>> = version === 1 ? validators : version === 2 ? validatorsV2 : version === 3 ? validatorsV3 : version === 4 ? validatorsV4 : {};
+  const available: Partial<Record<ContractKind, ValidateFunction>> = version === 1 ? validators : version === 2 ? validatorsV2 : version === 3 ? validatorsV3 : version === 4 ? validatorsV4 : version === 5 ? validatorsV5 : {};
   if (!Object.hasOwn(available, kind)) throw new TypeError(`Unsupported input contract: ${kind}`);
   const validator = available[kind]!;
   if (validator(data)) return { valid: true, data: data as ValidatedShape<K>, errors: [] };
@@ -91,14 +99,15 @@ const boundedAjv = new Ajv2020({
   messages: false, verbose: false, validateFormats: false,
   coerceTypes: false, useDefaults: false, removeAdditional: false,
 });
-boundedAjv.addSchema(common).addSchema(commonV2).addSchema(commonV3).addSchema(commonV4);
+boundedAjv.addSchema(common).addSchema(commonV2).addSchema(commonV3).addSchema(commonV4).addSchema(commonV5);
 const boundedValidators = register(boundedAjv, { project, operations, scenario });
 const boundedValidatorsV2 = register(boundedAjv, { project: projectV2, operations: operationsV2, scenario: scenarioV2 });
 const boundedValidatorsV3 = register(boundedAjv, { project: projectV3, operations: operationsV3, scenario: scenarioV3 });
 const boundedValidatorsV4 = register(boundedAjv, { project: projectV4, operations: operationsV4, scenario: scenarioV4 });
+const boundedValidatorsV5 = register(boundedAjv, { project: projectV5, operations: operationsV5, scenario: scenarioV5 });
 /** errorCount is a scalar audit receipt, not exhaustive diagnostics. No clone/cast. */
 export function validateShapeBounded(kind: BoundedContractKind, data: unknown, version: ContractVersion = 1): { readonly valid: boolean; readonly errorCount: number } {
-  const available = version === 1 ? boundedValidators : version === 2 ? boundedValidatorsV2 : version === 3 ? boundedValidatorsV3 : version === 4 ? boundedValidatorsV4 : {} as Partial<typeof boundedValidators>;
+  const available = version === 1 ? boundedValidators : version === 2 ? boundedValidatorsV2 : version === 3 ? boundedValidatorsV3 : version === 4 ? boundedValidatorsV4 : version === 5 ? boundedValidatorsV5 : {} as Partial<typeof boundedValidators>;
   if (!Object.hasOwn(available, kind)) throw new TypeError(`Unsupported bounded contract: ${kind}`);
   const validator = available[kind]!;
   const valid = validator(data) === true;
@@ -116,7 +125,7 @@ function field(value: unknown, key: string): unknown {
 export function inputContractVersion(kind: BoundedContractKind, value: unknown): ContractVersion | undefined {
   if (field(value, 'format') !== `circuit-${kind}`) return undefined;
   const version = field(value, 'formatVersion');
-  if (version !== 1 && version !== 2 && version !== 3 && version !== 4) return undefined;
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) return undefined;
   const holder = kind === 'project' ? value : field(value, 'target');
   const modelSet = field(holder, 'modelSet');
   if (kind === 'operations' && version === 1) return modelSet === undefined ? 1 : undefined;

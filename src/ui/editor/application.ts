@@ -53,7 +53,7 @@ export interface EditorClient {
   preflight(): ReturnType<typeof runReadiness>;
 }
 export const freshId = () => `u_${crypto.randomUUID()}`;
-const createBrowserProject = (id: () => string) => createProject(id(), id(), 'Untitled circuit', 4);
+const createBrowserProject = (id: () => string) => createProject(id(), id(), 'Untitled circuit', 5);
 export function createLocalClient(input?: Project, id: () => string = freshId, workerFactory?: WorkerFactory): EditorClient {
   const blank = input ? { ok: true as const, value: input } : createBrowserProject(id);
   if (!blank.ok) throw new Error('Invalid blank project');
