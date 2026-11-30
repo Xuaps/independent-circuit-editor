@@ -1,0 +1,619 @@
+{
+  "format": "circuit-project",
+  "formatVersion": 2,
+  "modelSet": {
+    "id": "core.dc",
+    "version": 2
+  },
+  "projectId": "project_ab_interlock",
+  "revision": 1,
+  "title": "Relay interlock — sequential requests (ideal DC)",
+  "devices": [
+    {
+      "id": "device_supply",
+      "kind": "dcSupply",
+      "name": "G1",
+      "parameters": {
+        "nominalVoltageV": 24
+      },
+      "initial": {}
+    },
+    {
+      "id": "device_request_a",
+      "kind": "maintainedSwitch",
+      "name": "RequestA",
+      "parameters": {},
+      "initial": {}
+    },
+    {
+      "id": "device_ka",
+      "kind": "relay",
+      "name": "RelayA",
+      "parameters": {},
+      "initial": {}
+    },
+    {
+      "id": "device_lamp_a",
+      "kind": "lamp",
+      "name": "LampA",
+      "parameters": {
+        "color": "amber"
+      },
+      "initial": {}
+    },
+    {
+      "id": "device_request_b",
+      "kind": "maintainedSwitch",
+      "name": "RequestB",
+      "parameters": {},
+      "initial": {}
+    },
+    {
+      "id": "device_kb",
+      "kind": "relay",
+      "name": "RelayB",
+      "parameters": {},
+      "initial": {}
+    },
+    {
+      "id": "device_lamp_b",
+      "kind": "lamp",
+      "name": "LampB",
+      "parameters": {
+        "color": "green"
+      },
+      "initial": {}
+    }
+  ],
+  "sheets": [
+    {
+      "id": "sheet_interlock",
+      "name": "Sequential requests A and B",
+      "page": {
+        "width": 1000,
+        "height": 800,
+        "unit": "du"
+      },
+      "instances": [
+        {
+          "id": "source",
+          "definition": {
+            "id": "core.dc.supply",
+            "version": 1
+          },
+          "deviceId": "device_supply",
+          "label": "Ideal 24 V",
+          "variant": "default",
+          "transform": {
+            "position": {
+              "x": 110,
+              "y": 400
+            },
+            "mirrorX": false,
+            "rotation": 0
+          },
+          "parameters": {},
+          "markings": {
+            "showLabel": true,
+            "showDeviceName": false,
+            "showTerminals": false,
+            "terminalLabels": {}
+          }
+        },
+        {
+          "id": "request_a",
+          "definition": {
+            "id": "core.switch.spst",
+            "version": 1
+          },
+          "deviceId": "device_request_a",
+          "label": "Request A",
+          "variant": "default",
+          "transform": {
+            "position": {
+              "x": 280,
+              "y": 240
+            },
+            "mirrorX": false,
+            "rotation": 0
+          },
+          "parameters": {},
+          "markings": {
+            "showLabel": true,
+            "showDeviceName": false,
+            "showTerminals": false,
+            "terminalLabels": {}
+          }
+        },
+        {
+          "id": "nc_kb_for_a",
+          "definition": {
+            "id": "core.relay.contact.nc",
+            "version": 1
+          },
+          "deviceId": "device_kb",
+          "label": "Relay B NC → A",
+          "variant": "default",
+          "transform": {
+            "position": {
+              "x": 475,
+              "y": 240
+            },
+            "mirrorX": false,
+            "rotation": 0
+          },
+          "parameters": {},
+          "markings": {
+            "showLabel": true,
+            "showDeviceName": false,
+            "showTerminals": false,
+            "terminalLabels": {}
+          }
+        },
+        {
+          "id": "coil_ka",
+          "definition": {
+            "id": "core.relay.coil",
+            "version": 1
+          },
+          "deviceId": "device_ka",
+          "label": "Relay A coil",
+          "variant": "default",
+          "transform": {
+            "position": {
+              "x": 700,
+              "y": 240
+            },
+            "mirrorX": false,
+            "rotation": 0
+          },
+          "parameters": {},
+          "markings": {
+            "showLabel": true,
+            "showDeviceName": false,
+            "showTerminals": false,
+            "terminalLabels": {}
+          }
+        },
+        {
+          "id": "lamp_a",
+          "definition": {
+            "id": "core.lamp",
+            "version": 1
+          },
+          "deviceId": "device_lamp_a",
+          "label": "Lamp A",
+          "variant": "default",
+          "transform": {
+            "position": {
+              "x": 700,
+              "y": 330
+            },
+            "mirrorX": false,
+            "rotation": 0
+          },
+          "parameters": {},
+          "markings": {
+            "showLabel": true,
+            "showDeviceName": false,
+            "showTerminals": false,
+            "terminalLabels": {}
+          }
+        },
+        {
+          "id": "request_b",
+          "definition": {
+            "id": "core.switch.spst",
+            "version": 1
+          },
+          "deviceId": "device_request_b",
+          "label": "Request B",
+          "variant": "default",
+          "transform": {
+            "position": {
+              "x": 280,
+              "y": 520
+            },
+            "mirrorX": false,
+            "rotation": 0
+          },
+          "parameters": {},
+          "markings": {
+            "showLabel": true,
+            "showDeviceName": false,
+            "showTerminals": false,
+            "terminalLabels": {}
+          }
+        },
+        {
+          "id": "nc_ka_for_b",
+          "definition": {
+            "id": "core.relay.contact.nc",
+            "version": 1
+          },
+          "deviceId": "device_ka",
+          "label": "Relay A NC → B",
+          "variant": "default",
+          "transform": {
+            "position": {
+              "x": 475,
+              "y": 520
+            },
+            "mirrorX": false,
+            "rotation": 0
+          },
+          "parameters": {},
+          "markings": {
+            "showLabel": true,
+            "showDeviceName": false,
+            "showTerminals": false,
+            "terminalLabels": {}
+          }
+        },
+        {
+          "id": "coil_kb",
+          "definition": {
+            "id": "core.relay.coil",
+            "version": 1
+          },
+          "deviceId": "device_kb",
+          "label": "Relay B coil",
+          "variant": "default",
+          "transform": {
+            "position": {
+              "x": 700,
+              "y": 520
+            },
+            "mirrorX": false,
+            "rotation": 0
+          },
+          "parameters": {},
+          "markings": {
+            "showLabel": true,
+            "showDeviceName": false,
+            "showTerminals": false,
+            "terminalLabels": {}
+          }
+        },
+        {
+          "id": "lamp_b",
+          "definition": {
+            "id": "core.lamp",
+            "version": 1
+          },
+          "deviceId": "device_lamp_b",
+          "label": "Lamp B",
+          "variant": "default",
+          "transform": {
+            "position": {
+              "x": 700,
+              "y": 610
+            },
+            "mirrorX": false,
+            "rotation": 0
+          },
+          "parameters": {},
+          "markings": {
+            "showLabel": true,
+            "showDeviceName": false,
+            "showTerminals": false,
+            "terminalLabels": {}
+          }
+        }
+      ],
+      "junctions": [],
+      "wires": [
+        {
+          "id": "wire_a_feed",
+          "from": {
+            "kind": "port",
+            "instanceId": "source",
+            "portId": "plus"
+          },
+          "to": {
+            "kind": "port",
+            "instanceId": "request_a",
+            "portId": "p1"
+          },
+          "waypoints": [
+            {
+              "x": 110,
+              "y": 240
+            }
+          ]
+        },
+        {
+          "id": "wire_a_gate",
+          "from": {
+            "kind": "port",
+            "instanceId": "request_a",
+            "portId": "p2"
+          },
+          "to": {
+            "kind": "port",
+            "instanceId": "nc_kb_for_a",
+            "portId": "p1"
+          },
+          "waypoints": []
+        },
+        {
+          "id": "wire_a_coil_hot",
+          "from": {
+            "kind": "port",
+            "instanceId": "nc_kb_for_a",
+            "portId": "p2"
+          },
+          "to": {
+            "kind": "port",
+            "instanceId": "coil_ka",
+            "portId": "a1"
+          },
+          "waypoints": []
+        },
+        {
+          "id": "wire_a_lamp_hot",
+          "from": {
+            "kind": "port",
+            "instanceId": "nc_kb_for_a",
+            "portId": "p2"
+          },
+          "to": {
+            "kind": "port",
+            "instanceId": "lamp_a",
+            "portId": "p1"
+          },
+          "waypoints": [
+            {
+              "x": 495,
+              "y": 330
+            }
+          ]
+        },
+        {
+          "id": "wire_a_coil_return",
+          "from": {
+            "kind": "port",
+            "instanceId": "coil_ka",
+            "portId": "a2"
+          },
+          "to": {
+            "kind": "port",
+            "instanceId": "source",
+            "portId": "minus"
+          },
+          "waypoints": [
+            {
+              "x": 820,
+              "y": 240
+            },
+            {
+              "x": 820,
+              "y": 130
+            },
+            {
+              "x": 60,
+              "y": 130
+            },
+            {
+              "x": 60,
+              "y": 430
+            }
+          ]
+        },
+        {
+          "id": "wire_a_lamp_return",
+          "from": {
+            "kind": "port",
+            "instanceId": "lamp_a",
+            "portId": "p2"
+          },
+          "to": {
+            "kind": "port",
+            "instanceId": "source",
+            "portId": "minus"
+          },
+          "waypoints": [
+            {
+              "x": 785,
+              "y": 330
+            },
+            {
+              "x": 785,
+              "y": 405
+            },
+            {
+              "x": 146,
+              "y": 405
+            },
+            {
+              "x": 146,
+              "y": 422
+            },
+            {
+              "x": 110,
+              "y": 422
+            }
+          ]
+        },
+        {
+          "id": "wire_b_feed",
+          "from": {
+            "kind": "port",
+            "instanceId": "source",
+            "portId": "plus"
+          },
+          "to": {
+            "kind": "port",
+            "instanceId": "request_b",
+            "portId": "p1"
+          },
+          "waypoints": [
+            {
+              "x": 175,
+              "y": 370
+            },
+            {
+              "x": 175,
+              "y": 520
+            }
+          ]
+        },
+        {
+          "id": "wire_b_gate",
+          "from": {
+            "kind": "port",
+            "instanceId": "request_b",
+            "portId": "p2"
+          },
+          "to": {
+            "kind": "port",
+            "instanceId": "nc_ka_for_b",
+            "portId": "p1"
+          },
+          "waypoints": []
+        },
+        {
+          "id": "wire_b_coil_hot",
+          "from": {
+            "kind": "port",
+            "instanceId": "nc_ka_for_b",
+            "portId": "p2"
+          },
+          "to": {
+            "kind": "port",
+            "instanceId": "coil_kb",
+            "portId": "a1"
+          },
+          "waypoints": []
+        },
+        {
+          "id": "wire_b_lamp_hot",
+          "from": {
+            "kind": "port",
+            "instanceId": "nc_ka_for_b",
+            "portId": "p2"
+          },
+          "to": {
+            "kind": "port",
+            "instanceId": "lamp_b",
+            "portId": "p1"
+          },
+          "waypoints": [
+            {
+              "x": 495,
+              "y": 610
+            }
+          ]
+        },
+        {
+          "id": "wire_b_coil_return",
+          "from": {
+            "kind": "port",
+            "instanceId": "coil_kb",
+            "portId": "a2"
+          },
+          "to": {
+            "kind": "port",
+            "instanceId": "source",
+            "portId": "minus"
+          },
+          "waypoints": [
+            {
+              "x": 810,
+              "y": 520
+            },
+            {
+              "x": 810,
+              "y": 492
+            },
+            {
+              "x": 160,
+              "y": 492
+            },
+            {
+              "x": 160,
+              "y": 440
+            },
+            {
+              "x": 110,
+              "y": 440
+            }
+          ]
+        },
+        {
+          "id": "wire_b_lamp_return",
+          "from": {
+            "kind": "port",
+            "instanceId": "lamp_b",
+            "portId": "p2"
+          },
+          "to": {
+            "kind": "port",
+            "instanceId": "source",
+            "portId": "minus"
+          },
+          "waypoints": [
+            {
+              "x": 865,
+              "y": 610
+            },
+            {
+              "x": 865,
+              "y": 675
+            },
+            {
+              "x": 225,
+              "y": 675
+            },
+            {
+              "x": 225,
+              "y": 430
+            }
+          ]
+        }
+      ],
+      "annotations": [
+        {
+          "id": "note_scope",
+          "position": {
+            "x": 215,
+            "y": 70
+          },
+          "text": "Ideal DC · Shown sequence only; not a safety interlock or a physical motor circuit."
+        },
+        {
+          "id": "note_sequence",
+          "position": {
+            "x": 215,
+            "y": 96
+          },
+          "text": "In Run: turn A on, turn B on, turn A off, then turn B off."
+        },
+        {
+          "id": "note_row_a",
+          "position": {
+            "x": 240,
+            "y": 181
+          },
+          "text": "A row · Relay B’s NC contact gates both the A coil and lamp."
+        },
+        {
+          "id": "note_row_b",
+          "position": {
+            "x": 240,
+            "y": 457
+          },
+          "text": "B row · Relay A’s NC contact gates both the B coil and lamp."
+        },
+        {
+          "id": "note_predict",
+          "position": {
+            "x": 215,
+            "y": 725
+          },
+          "text": "Request B stays closed but its lamp is dark until A is turned off."
+        }
+      ]
+    }
+  ]
+}
