@@ -11,6 +11,9 @@ import { createLocalClient, type EditorClient, type Intent } from './editor/appl
 import { Glyph } from './editor/glyph';
 import { FilePanel } from './files/panel';
 import { DesignScene, presentationText } from './export/design';
+import { useCallback, useLayoutEffect, useMemo } from 'react';
+import { planWireRoute, straightWireRoute } from '../core/editor/planners';
+import { wireRouteBasis } from './editor/application';
 import './styles/editor.css';
 
 const titles: Record<string, string> = { 'core.dc.supply': 'DC source', 'core.pushbutton.no': 'NO pushbutton', 'core.pushbutton.nc': 'NC pushbutton (Stop)', 'core.relay.coil': 'Relay coil', 'core.relay.contact.no': 'Relay NO contact', 'core.relay.contact.nc': 'Relay NC contact', 'core.lamp': 'Lamp', [maintainedSwitchId]: 'Maintained ON/OFF switch (SPST)', [selectorControllerId]: 'A/B selector (controller)', [selectorContactId]: 'Linked selector contact (2 terminals)', [timerCoilId]: 'On-delay timer coil (fixed 1 virtual second)', [timedContactId]: 'Timed NO contact (link to timer)' };
@@ -21,6 +24,9 @@ const rotateQuarterTurn = (rotation: Transform['rotation'], delta: QuarterTurn) 
 const keyOf = (e: Endpoint) => e.kind === 'port' ? `${e.instanceId}/${e.portId}` : e.kind === 'junction' ? e.junctionId : `dangling:${e.position.x},${e.position.y}`;
 function number(data: FormData, key: string) { return Number(data.get(key)); }
 function form(event: FormEvent<HTMLFormElement>) { event.preventDefault(); return new FormData(event.currentTarget); }
+
+type WireRouteDraft = Omit<Extract<Intent, { kind: 'wire-route' }>, 'kind'>;
+const wireRouteGrid = 10;
 
 export function App({ client: supplied }: { client?: EditorClient }) {
   const [client] = useState(() => supplied ?? createLocalClient());
@@ -47,6 +53,45 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   useEffect(() => { if (view.mode !== 'Editing') { drag.current = null; setDragPreview(null); setTool('select'); setWireStart(null); } }, [view.mode]);
   const current = sheet.instances.find(i => i.id === selection[0]), selectedWire = sheet.wires.find(w => w.id === selection[0]), junction = sheet.junctions.find(j => j.id === selection[0]);
   const selectedAnnotation = sheet.annotations.find(a => a.id === selection[0]);
+  const [routeDraft, setRouteDraft] = useState<WireRouteDraft | null>(null);
+  const [staleRoute, setStaleRoute] = useState<Pick<WireRouteDraft, 'design' | 'wireId'> | null>(null);
+  const routeDrag = useRef<{ pointerId: number; start: number; offset: number } | null>(null);
+  const routeEdit = useRef<HTMLButtonElement>(null), routeMove = useRef<HTMLButtonElement>(null), wireHeading = useRef<HTMLHeadingElement>(null);
+  const routeControls = useRef<HTMLElement>(null);
+  const singleWireForRoute = client[wireRouteBasis] && view.mode === 'Editing' && !fileBusy && selection.length === 1 ? selectedWire : undefined;
+  const routeCandidate = singleWireForRoute ? straightWireRoute(project, singleWireForRoute.id) : undefined;
+  // Keep same-wire controls mounted until layout cleanup can check whether they still own focus.
+  const routePanel = routeCandidate && routeDraft?.wireId === routeCandidate.wire.id ? routeDraft : null;
+  const activeRoute = tool === 'select' && routePanel?.design === project ? routePanel : null;
+  const routePlan = useMemo(() => routePanel?.offset ? planWireRoute(routePanel.design, routePanel.wireId, routePanel.offset) : null, [routePanel]);
+  const routeOp = routePlan?.ok ? routePlan.value.operations[0] : undefined;
+  const routeWaypoints = routeOp?.op === 'wire.replace' ? routeOp.waypoints : undefined;
+  const routePoints = activeRoute && routeCandidate && routeWaypoints ? [routeCandidate.from, ...routeWaypoints, routeCandidate.to] : undefined;
+  const routeOutsideView = routePoints?.some(p => p.x < viewport.x || p.x > viewport.x + viewport.width || p.y < viewport.y || p.y > viewport.y + viewport.height);
+  const releaseRouteDrag = useCallback(() => {
+    const pointer = routeDrag.current?.pointerId;
+    routeDrag.current = null;
+    if (pointer !== undefined && svg.current?.hasPointerCapture(pointer)) svg.current.releasePointerCapture(pointer);
+  }, []);
+  const discardRoute = useCallback(() => { releaseRouteDrag(); setRouteDraft(null); }, [releaseRouteDrag]);
+  const lockFiles = useCallback((busy: boolean) => { if (busy) discardRoute(); setFileBusy(busy); }, [discardRoute]);
+  const draftRouteToken = routeDraft?.routeToken;
+  useEffect(() => {
+    if (!draftRouteToken) return;
+    const check = () => { if (client[wireRouteBasis]?.()?.routeToken !== draftRouteToken) discardRoute(); };
+    check();
+    return client.subscribe(check);
+  }, [client, discardRoute, draftRouteToken]);
+  useLayoutEffect(() => {
+    if (routeDraft && !activeRoute) {
+      if (routePanel) {
+        const controls = routeControls.current;
+        if (controls?.contains(controls.ownerDocument.activeElement)) routeEdit.current?.focus({ preventScroll: true });
+        if (routeDraft.design !== project) setStaleRoute({ design: project, wireId: routeDraft.wireId });
+      }
+      discardRoute();
+    }
+  }, [activeRoute, discardRoute, project, routeDraft, routePanel]);
   const preflight = client.preflight();
   const faultedWithoutRuntime = view.mode === 'Faulted' && !view.runtime;
   const missingDcSource = faultedWithoutRuntime && preflight.some(d => d.code === 'SOURCE_COUNT')
@@ -77,11 +122,53 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     else setNotice('Edit rejected; design and history preserved. See diagnostics.');
     return result.ok;
   }
-  function cancel() { const pointer = drag.current?.pointerId; drag.current = null; if (pointer !== undefined && svg.current?.hasPointerCapture(pointer)) svg.current.releasePointerCapture(pointer); setTool('select'); setWireStart(null); setPlacementRotation(0); setPlacementMirror(false); drag.current = null; setDragPreview(null); setNotice('Gesture cancelled. No design change.'); }
+  function cancel() { discardRoute(); const pointer = drag.current?.pointerId; drag.current = null; if (pointer !== undefined && svg.current?.hasPointerCapture(pointer)) svg.current.releasePointerCapture(pointer); setTool('select'); setWireStart(null); setPlacementRotation(0); setPlacementMirror(false); drag.current = null; setDragPreview(null); setNotice('Gesture cancelled. No design change.'); }
   function select(id: string, multi = false) { setTool('select'); setWireStart(null); setSelection(old => multi ? old.includes(id) ? old.filter(x => x !== id) : [...old, id] : [id]); }
+  function drawingPoint(event: { clientX: number; clientY: number }): Point | undefined {
+    const matrix = svg.current?.getScreenCTM();
+    return matrix ? new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse()) : undefined;
+  }
   function world(event: { clientX: number; clientY: number }): Point {
-    const matrix = svg.current?.getScreenCTM(); if (!matrix) return position;
-    const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse()); return { x: snap(p.x), y: snap(p.y) };
+    const p = drawingPoint(event); return p ? { x: snap(p.x), y: snap(p.y) } : position;
+  }
+  function beginRoute() {
+    if (!routeCandidate) return;
+    if (activeRoute) { routeMove.current?.focus(); return; }
+    const basis = client[wireRouteBasis]?.();
+    if (!basis || basis.design !== project) return;
+    setTool('select'); setWireStart(null); setStaleRoute(null);
+    setRouteDraft({ ...basis, wireId: routeCandidate.wire.id, offset: 0 });
+  }
+  function cancelRoute() {
+    discardRoute(); routeEdit.current?.focus(); setNotice('Route preview discarded. No route change was applied.');
+  }
+  async function applyRoute() {
+    if (!activeRoute || !routeWaypoints) return;
+    discardRoute(); wireHeading.current?.focus();
+    const result = await client.dispatch({ kind: 'wire-route', ...activeRoute });
+    setIssues(result.diagnostics);
+    setNotice(result.ok ? 'Wire route updated. Connections unchanged.' : 'No route change was applied. Start a new preview if the wire is still eligible.');
+  }
+  function moveRouteBy(delta: number) {
+    if (!activeRoute) return;
+    setRouteDraft(draft => draft && { ...draft, offset: draft.offset + delta });
+  }
+  function startRouteDrag(event: ReactPointerEvent<SVGGElement>) {
+    if (!activeRoute || !routeCandidate || event.button !== 0 || routeDrag.current) return;
+    const point = drawingPoint(event); if (!point) return;
+    event.preventDefault(); event.stopPropagation();
+    routeDrag.current = { pointerId: event.pointerId, start: point[routeCandidate.axis], offset: routeWaypoints ? activeRoute.offset : 0 };
+    svg.current?.focus({ preventScroll: true }); svg.current?.setPointerCapture(event.pointerId);
+  }
+  function previewRouteDrag(event: ReactPointerEvent<SVGSVGElement>) {
+    const capture = routeDrag.current;
+    if (!capture || capture.pointerId !== event.pointerId) return false;
+    const point = drawingPoint(event);
+    if (activeRoute && routeCandidate && point) {
+      const offset = capture.offset + Math.round((point[routeCandidate.axis] - capture.start) / wireRouteGrid) * wireRouteGrid;
+      setRouteDraft(draft => draft && draft.offset !== offset ? { ...draft, offset } : draft);
+    }
+    return true;
   }
   async function place(point: Point) {
     let intent: Intent;
@@ -130,23 +217,42 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     svg.current?.setPointerCapture(event.pointerId);
   }
   function pointerMove(event: ReactPointerEvent<SVGSVGElement>) {
+    if (previewRouteDrag(event)) return;
     const point = world(event); setPosition(point);
-    if (drag.current) setDragPreview({ x: drag.current.original.x + point.x - drag.current.start.x, y: drag.current.original.y + point.y - drag.current.start.y });
+    const d = drag.current;
+    if (d?.pointerId === event.pointerId) setDragPreview({ x: d.original.x + point.x - d.start.x, y: d.original.y + point.y - d.start.y });
   }
   function pointerUp(event: ReactPointerEvent<SVGSVGElement>) {
-    const d = drag.current; drag.current = null; setDragPreview(null);
-    if (d) {
-      const point = world(event), i = sheet.instances.find(i => i.id === d.id)!;
-      const next = { x: d.original.x + point.x - d.start.x, y: d.original.y + point.y - d.start.y };
-      if (next.x !== d.original.x || next.y !== d.original.y) void send({ kind: 'transform', transforms: { [i.id]: { ...i.transform, position: next } } });
-    }
+    if (previewRouteDrag(event)) { releaseRouteDrag(); return; }
+    const d = drag.current;
+    if (d?.pointerId !== event.pointerId) return;
+    drag.current = null; setDragPreview(null);
+    const point = world(event), i = sheet.instances.find(i => i.id === d.id)!;
+    const next = { x: d.original.x + point.x - d.start.x, y: d.original.y + point.y - d.start.y };
+    if (next.x !== d.original.x || next.y !== d.original.y) void send({ kind: 'transform', transforms: { [i.id]: { ...i.transform, position: next } } });
+  }
+  function fitCircuit() {
+    const fitted = circuitViewport(project);
+    if (!routePoints) { setViewport(fitted); return; }
+    const margin = 24;
+    const x = Math.min(fitted.x, ...routePoints.map(p => p.x - margin));
+    const y = Math.min(fitted.y, ...routePoints.map(p => p.y - margin));
+    const right = Math.max(fitted.x + fitted.width, ...routePoints.map(p => p.x + margin));
+    const bottom = Math.max(fitted.y + fitted.height, ...routePoints.map(p => p.y + margin));
+    setViewport({ x, y, width: right - x, height: bottom - y });
   }
   function endpointSelect(value: string) { return endpoints.find(e => e.value === value)?.endpoint; }
   const connected = (id: string, port: string) => sheet.wires.filter(w => [w.from, w.to].some(e => e.kind === 'port' && e.instanceId === id && e.portId === port)).length;
 
   const projected = drag.current && dragPreview ? { ...project, sheets: project.sheets.map(s => ({ ...s, instances: s.instances.map(i => i.id === drag.current?.id ? { ...i, transform: { ...i.transform, position: dragPreview } } : i) })) } : project;
+  const routeHandle = activeRoute && routeCandidate ? {
+    x: (routeCandidate.from.x + routeCandidate.to.x) / 2 + (routeCandidate.axis === 'x' && routeWaypoints ? activeRoute.offset : 0),
+    y: (routeCandidate.from.y + routeCandidate.to.y) / 2 + (routeCandidate.axis === 'y' && routeWaypoints ? activeRoute.offset : 0),
+    horizontal: routeCandidate.axis === 'y',
+  } : null;
   return <main className="app-shell" onKeyDown={event => {
     if (fileBusy || view.mode !== 'Editing') return;
+    if (event.key === 'Escape' && activeRoute) { event.preventDefault(); cancelRoute(); return; }
     const target = event.target as HTMLElement;
     if (target.closest('input,textarea,select,[contenteditable="true"]')) return;
     if (event.key === 'Escape') { event.preventDefault(); cancel(); }
@@ -167,7 +273,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     <header className="project-bar">
       <div className="project-identity"><h1>Independent Circuit Editor</h1><strong>{project.title}</strong><p>{profileNames[profile]}</p>{profile < 4 && <p className="muted">Older profile · supported in this release; no conversion.</p>}<p data-testid="design-status">{view.dirty ? 'Unsaved changes' : 'Content baseline unchanged'} · revision {project.revision}</p></div>
       <nav className="section-links" aria-label="Editor sections"><a href="#build">Build</a><a href="#drawing">Drawing</a><a href="#inspector">Inspector</a></nav>
-      <FilePanel client={client} lock={setFileBusy} replaced={() => { cancel(); setSelection([]); setIssues([]); setViewport(circuitViewport(client.getSnapshot().design)); }}/>
+      <FilePanel client={client} lock={lockFiles} replaced={() => { cancel(); setSelection([]); setIssues([]); setViewport(circuitViewport(client.getSnapshot().design)); }}/>
       <SimulationControls client={client} view={view} busy={fileBusy} actuation={actuation}/>
     </header>
     <div className="workspace authoring" inert={fileBusy}>
@@ -204,10 +310,16 @@ export function App({ client: supplied }: { client?: EditorClient }) {
           <span className="tool-divider"/>
           <button onClick={() => setViewport(v => ({ ...v, width: Math.max(100, v.width / 1.25), height: Math.max(80, v.height / 1.25) }))}>Zoom in</button>
           <button onClick={() => setViewport(v => ({ ...v, width: Math.min(2000000, v.width * 1.25), height: Math.min(1600000, v.height * 1.25) }))}>Zoom out</button>
-          <button onClick={() => setViewport(circuitViewport(project))}>Fit circuit</button>
+          <button onClick={fitCircuit}>Fit circuit</button>
           <span className="tool-hint">{view.mode === 'Editing' ? 'Explicit terminals only' : sheet.instances.some(i => i.definition.id === selectorControllerId) ? 'A/B selectors: see Simulation' : sheet.instances.some(i => i.definition.id === maintainedSwitchId) ? 'Maintained switches: see Simulation' : 'Hold drawn Start / Stop'}</span>
         </nav>
-        <svg ref={svg} data-canvas="true" role="img" aria-label="Circuit drawing canvas" tabIndex={0} viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`} onDragStart={event => event.preventDefault()} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={cancel} onLostPointerCapture={() => { if (drag.current) cancel(); }}>
+        <svg ref={svg} data-canvas="true" role="img" aria-label="Circuit drawing canvas" tabIndex={0} viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`} onDragStart={event => event.preventDefault()} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={event => {
+          if (routeDrag.current?.pointerId === event.pointerId) cancelRoute();
+          else if (drag.current ? drag.current.pointerId === event.pointerId : !activeRoute) cancel();
+        }} onLostPointerCapture={event => {
+          if (routeDrag.current?.pointerId === event.pointerId) cancelRoute();
+          else if (drag.current?.pointerId === event.pointerId) cancel();
+        }}>
           <defs><pattern id="grid" width="10" height="10" patternUnits="userSpaceOnUse"><circle cx="0" cy="0" r=".7" fill="#b8c3cb" /></pattern></defs>
           <rect x={viewport.x} y={viewport.y} width={viewport.width} height={viewport.height} fill="url(#grid)"/>
           <rect className="page-outline" width={sheet.page.width} height={sheet.page.height} fill="none" stroke="#7c8790" strokeDasharray="6 5" pointerEvents="none"/>
@@ -223,6 +335,14 @@ export function App({ client: supplied }: { client?: EditorClient }) {
             junction: (j, drawing) => <g className={selection.includes(j.id) ? 'selected' : ''} onPointerDown={e => { e.stopPropagation(); if (tool === 'wire') terminal({ kind: 'junction', junctionId: j.id }); else select(j.id, e.shiftKey); }}>{drawing}<title>{`Explicit junction ${j.id}`}</title></g>,
             annotation: (a, drawing) => <g onPointerDown={e => { e.stopPropagation(); select(a.id); }}>{drawing}</g>
           }}/>
+          {routeHandle && routeCandidate && <g aria-hidden="true">
+            {routePoints && <polyline points={routePoints.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#005ca5" strokeWidth="2.5" strokeDasharray="6 4" vectorEffect="non-scaling-stroke" pointerEvents="none"/>}
+            <g transform={`translate(${routeHandle.x} ${routeHandle.y}) rotate(${routeHandle.horizontal ? 0 : 90})`} cursor={routeHandle.horizontal ? 'ns-resize' : 'ew-resize'} onPointerDown={startRouteDrag}>
+              <title>Drag the span to move the route preview</title>
+              <rect x="-12" y="-5" width="24" height="10" rx="3" fill="white" stroke="#005ca5" strokeWidth="1.5"/>
+              <path d="M -5 -2 v 4 M 0 -2 v 4 M 5 -2 v 4" stroke="#005ca5" pointerEvents="none"/>
+            </g>
+          </g>}
           {tool !== 'select' && <g pointerEvents="none" opacity=".65">{placement && <g transform={`translate(${position.x} ${position.y}) rotate(${placementRotation}) scale(${placementMirror ? -1 : 1} 1)`}><Glyph instance={{ definition: placement }} profile={profile}/></g>}<circle cx={position.x} cy={position.y} r="12" fill="none" stroke="#005ca5"/><path d={`M ${position.x - 18} ${position.y} H ${position.x + 18} M ${position.x} ${position.y - 18} V ${position.y + 18}`} stroke="#005ca5"/>{wireStart && (() => { const a = endpointPosition(sheet, wireStart, profile); return a && <polyline points={`${a.x},${a.y} ${position.x},${a.y} ${position.x},${position.y}`} fill="none" stroke="#005ca5" strokeDasharray="5 3"/>; })()}</g>}
         </svg>
 
@@ -243,7 +363,22 @@ export function App({ client: supplied }: { client?: EditorClient }) {
           <label>Wire from<select name="from">{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label><label>Wire to<select name="to">{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label><button disabled={!endpoints.length}>Connect endpoints</button>
         </form>
         <details><summary>Terminal / junction actions</summary>{endpoints.map(e => <button key={e.value} className="terminal" aria-pressed={!!wireStart && keyOf(wireStart) === e.value} onClick={() => terminal(e.endpoint)}>{e.label}{e.endpoint.kind === 'port' ? ` · ${connected(e.endpoint.instanceId, e.endpoint.portId)} wires` : ' · explicit node'}</button>)}<button disabled={!wireStart} onClick={() => void place(position)}>Finish dangling at cursor</button></details>
-        {selectedWire && <section><h3>Wire {sheet.wires.findIndex(w => w.id === selectedWire.id) + 1}</h3><code>{selectedWire.id}</code><p>From {keyOf(selectedWire.from)} → {keyOf(selectedWire.to)}</p>
+        {selectedWire && <section><h3 ref={wireHeading} tabIndex={-1}>Wire {sheet.wires.findIndex(w => w.id === selectedWire.id) + 1}</h3><code>{selectedWire.id}</code><p>From {keyOf(selectedWire.from)} → To {keyOf(selectedWire.to)}</p>
+          {routeCandidate && <button ref={routeEdit} aria-expanded={!!activeRoute} onClick={beginRoute}>Edit route</button>}
+          {singleWireForRoute && !routeCandidate && <p>{singleWireForRoute.waypoints.length ? 'This route already has a waypoint. Edit route is only available for wires with no waypoints.' : 'Edit route needs a straight span between two distinct, resolved ends: ports, junctions, or dangling ends with coordinates.'}</p>}
+          {routeCandidate && !activeRoute && staleRoute?.design === project && staleRoute.wireId === selectedWire.id && <p role="status">Route preview discarded because the design changed. Edit route to start a new preview.</p>}
+          {routePanel && routeCandidate && <section ref={routeControls} aria-labelledby="wire-route-title">
+            <h4 id="wire-route-title">Wire {sheet.wires.findIndex(w => w.id === selectedWire.id) + 1} · route preview</h4>
+            <p>Moves the route only. Both endpoints stay where they are. Crossings don’t connect.</p>
+            <p>Route preview — not saved</p>
+            <button ref={routeMove} autoFocus onClick={() => moveRouteBy(-wireRouteGrid)}>Move preview {routeCandidate.axis === 'y' ? 'up' : 'left'}</button>
+            <button onClick={() => moveRouteBy(wireRouteGrid)}>Move preview {routeCandidate.axis === 'y' ? 'down' : 'right'}</button>
+            <p id="wire-route-offset" role="status">{routeWaypoints ? `Offset: ${routePanel.offset} drawing units (${routeCandidate.axis.toUpperCase()})` : routePanel.offset ? 'This offset cannot be applied. Move the preview back or cancel.' : 'No offset yet.'}
+              {routeOutsideView && <><br/><span>Part of the preview is outside the drawing view. Use Fit circuit to see it.</span></>}
+            </p>
+            <button onClick={() => void applyRoute()} disabled={!routeWaypoints} aria-describedby="wire-route-offset">Apply route</button>
+            <button onClick={cancelRoute}>Cancel</button>
+          </section>}
           <form onSubmit={e => { const d = form(e), from = endpointSelect(String(d.get('branch'))); void send({ kind: 'split', wireId: selectedWire.id, point: { x: number(d, 'x'), y: number(d, 'y') }, ...(from ? { from } : {}) }); }}><label>Split X<input name="x" type="number" defaultValue={position.x}/></label><label>Split Y<input name="y" type="number" defaultValue={position.y}/></label><label>Optional branch from terminal<select name="branch"><option value="">Split only</option>{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label><button>Split / join explicitly</button></form>
           <form onSubmit={e => { const d = form(e), endpoint = endpointSelect(String(d.get('endpoint'))); if (endpoint) void send({ kind: 'join', wireId: selectedWire.id, side: d.get('side') as 'from' | 'to', endpoint }); }}><label>Wire end<select name="side"><option>from</option><option>to</option></select></label><label>Join endpoint<select name="endpoint">{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label><button>Join selected wire end</button></form>
           <button onClick={() => void send({ kind: 'detach', wireId: selectedWire.id, side: 'from' })}>Detach from end</button><button onClick={() => void send({ kind: 'detach', wireId: selectedWire.id, side: 'to' })}>Detach to end</button>
