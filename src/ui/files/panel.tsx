@@ -1,5 +1,6 @@
 import { RecoveryDialog } from './recovery-dialog';
-import { useEffect, useRef, useState } from 'react';
+import { useEditorUpdate } from './editor-update';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { Project } from '../../core/domain/types';
 import type { EditorClient, FileTransaction } from '../editor/application';
 import { browserFiles, canonical, readFile, safeName, writeConfirmed, type WriteHandle } from '../../hosts/browser/files';
@@ -8,8 +9,19 @@ import { exportSvg, PrintDesign } from '../export/design';
 import { download } from '../../hosts/browser/files';
 
 export function FilePanel({ client, lock, replaced }: { client: EditorClient; lock(value: boolean): void; replaced(): void }) {
-  const [adapter] = useState(browserFiles), [busy, setBusy] = useState(false), [message, setMessage] = useState('Never confirmed saved. Only APPLIED form changes are saved.'), [pending, setPending] = useState<Project | 'corrupt' | null>(null), [offline, setOffline] = useState('Offline cache not ready');
+  const [adapter] = useState(browserFiles), [busy, setBusy] = useState(false), [message, setMessage] = useState('Never confirmed saved. Only APPLIED form changes are saved.'), [pending, setPending] = useState<Project | 'corrupt' | null>(null);
   const [recoveryError, setRecoveryError] = useState('');
+  const { offline, updateReady, checkStatus, checkForUpdate } = useEditorUpdate();
+  const [updateGuidanceOpen, setUpdateGuidanceOpen] = useState(false);
+  const updateGuidanceId = useId(), updateGuidanceButton = useRef<HTMLButtonElement>(null);
+  const updateActionsBlocked = busy || !!pending;
+  const showUpdateGuidance = updateGuidanceOpen && !updateActionsBlocked;
+  const checkMessage = checkStatus === 'checking' ? 'Checking for an editor update…'
+    : checkStatus === 'unavailable' ? 'Couldn’t check for an editor update. You can keep working and try again when online.'
+    : checkStatus === 'complete' && !updateReady ? 'No editor update is ready to open yet' : '';
+  useEffect(() => {
+    if (updateActionsBlocked || !updateReady) setUpdateGuidanceOpen(false);
+  }, [updateActionsBlocked, updateReady]);
   const resolving = useRef(false), hadPending = useRef(false), newButton = useRef<HTMLButtonElement>(null);
   const state = useRef({ confirmed: false, handle: null as WriteHandle | null, generation: 0, paused: true, last: '', timer: 0, recovery: null as RecoveryStore | null, foreign: false });
   const input = useRef<HTMLInputElement>(null);
@@ -47,16 +59,6 @@ export function FilePanel({ client, lock, replaced }: { client: EditorClient; lo
     window.addEventListener('beforeunload', unload); window.addEventListener('storage', foreign);
     return () => { clearTimeout(s.timer); unsubscribe(); window.removeEventListener('beforeunload', unload); window.removeEventListener('storage', foreign); };
   }, [client, lock]);
-  useEffect(() => {
-    if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
-    let alive = true;
-    navigator.serviceWorker.register('/service-worker.js').then(async () => {
-      await navigator.serviceWorker.ready;
-      if (!navigator.serviceWorker.controller) await new Promise<void>(resolve => navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true }));
-      if (alive) setOffline('Offline ready — cached production assets; updates activate after all tabs close');
-    }).catch(e => { if (alive) setOffline(`Offline cache unavailable: ${String(e)}`); });
-    return () => { alive = false; };
-  }, []);
   async function transaction(action: (port: FileTransaction) => Promise<void>) {
     if (busy) return;
     setBusy(true); lock(true); const s = state.current; clearTimeout(s.timer); s.paused = true;
@@ -138,7 +140,27 @@ export function FilePanel({ client, lock, replaced }: { client: EditorClient; lo
       <button onClick={() => setPrint(!print)}>Design print preview</button>{print && <button onClick={() => window.print()}>Print design</button>}
       </div></details>
     </fieldset>
-    <details name="command-menu" className="file-feedback"><summary>{saveStatus}{message.includes('failed') || message.includes('unavailable') || message.includes('Another tab') ? ' · Check file status' : ''}</summary><div><p aria-live="polite" data-testid="file-status">{message}</p><p>{offline}</p><p>Only APPLIED forms are saved. Download is not confirmation. Design export/print clips to page; off-page data remains in project. Not certified physical scale. No user data uploaded.</p></div></details>
+    <details name="command-menu" className="file-feedback">
+      <summary>{saveStatus}{message.includes('failed') || message.includes('unavailable') || message.includes('Another tab') ? ' · Check file status' : ''}</summary>
+      <div style={updateReady ? { top: '100%' } : undefined}>
+        <p aria-live="polite" data-testid="file-status">{message}</p><p>{offline}</p>
+        <p>Only APPLIED forms are saved. Download is not confirmation. Design export/print clips to page; off-page data remains in project. Not certified physical scale. No user data uploaded.</p>
+        <button type="button" disabled={updateActionsBlocked || checkStatus === 'checking'} onClick={checkForUpdate}>Check for editor update</button>
+        <div role="status">{!updateActionsBlocked && checkMessage}</div>
+      </div>
+    </details>
+    {updateReady && <>
+      <div className="file-commands">
+        <small role="status"><strong>Editor update ready</strong></small>
+        <button type="button" ref={updateGuidanceButton} disabled={updateActionsBlocked} aria-expanded={showUpdateGuidance} aria-controls={updateGuidanceId} onClick={() => setUpdateGuidanceOpen(!updateGuidanceOpen)}>How to update safely</button>
+      </div>
+      <section className="file-commands" id={updateGuidanceId} aria-label="Editor update guidance" hidden={!showUpdateGuidance}>
+        <div>
+          <p>Save your design or download and reopen the copy to verify it. Check for work you want to keep in every open editor tab or window. Close all tabs and windows for this editor, including this one, then reopen it online in your normal browser window. The editor won’t close or reload tabs for you.</p>
+          <button type="button" onClick={() => { setUpdateGuidanceOpen(false); updateGuidanceButton.current?.focus(); }}>Keep working</button>
+        </div>
+      </section>
+    </>}
     <PrintDesign project={client.getSnapshot().design} visible={print}/>
   </section>;
 }
