@@ -9,6 +9,10 @@ import { planRelocateJunctions } from '../../core/editor/relocation';
 import { endpointPosition } from '../../core/domain/geometry';
 import { serializeProject } from '../../core/persistence';
 import { diagnostic, freeze, type Endpoint, type Instance, type Operation, type Point, type Project, type Result, type Transform } from '../../core/domain/types';
+import { planWireRoute, straightWireRoute } from '../../core/editor/planners';
+
+type WireRouteBasis = Readonly<{ design: Project; routeToken: symbol }>;
+export const wireRouteBasis = Symbol('wireRouteBasis');
 
 export type Intent =
  | { kind: 'place'; definition: string; position: Point; rotation?: Transform['rotation']; mirrorX?: boolean }
@@ -17,6 +21,7 @@ export type Intent =
  | { kind: 'copy'; ids: readonly string[] }
  | { kind: 'delete'; ids: readonly string[]; policy: 'detach' | 'remove-wires' }
  | { kind: 'wire'; from: Endpoint; to: Endpoint }
+ | ({ kind: 'wire-route'; wireId: string; offset: number } & WireRouteBasis)
  | { kind: 'split'; wireId: string; point: Point; from?: Endpoint }
  | { kind: 'join'; wireId: string; side: 'from' | 'to'; endpoint: Endpoint }
  | { kind: 'detach'; wireId: string; side: 'from' | 'to' }
@@ -40,6 +45,8 @@ export interface EditorClient {
   /** Locks authoring immediately, drains prior edits, then serializes the whole host transaction. */
   fileTransaction<T>(action: (port: FileTransaction) => Promise<T>): Promise<T>;
   getSnapshot(): EditorView;
+  /** In-memory route capture; a Run or file action invalidates it without replacing the cached design. */
+  [wireRouteBasis]?(): WireRouteBasis | null;
   subscribe(listener: () => void): () => void;
   dispatch(intent: Intent): Promise<EditReceipt>;
   inspect(): string;
@@ -54,6 +61,7 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
   let session = created.value;
   const listeners = new Set<() => void>();
   let persistent = session.view(), cached = persistent, queue = Promise.resolve(), fileBusy = false, locked = false, document = 0, runTicket = 0;
+  let wireRouteToken = Symbol();
   let runtime: RuntimeState = { mode: 'Editing', runtime: null, error: null };
   const publish = (refresh = true) => { if (refresh) persistent = session.view(); cached = freeze({ ...persistent, mode: runtime.mode, runtime: runtime.runtime }); for (const listener of listeners) listener(); };
   const controller = runtimeController(next => { runtime = next; locked = next.mode !== 'Editing'; publish(false); }, workerFactory);
@@ -61,6 +69,11 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
   function name(project: Project, prefix: string, extra: string[] = []) {
     const used = new Set([...project.devices.map(d => d.name.toLowerCase()), ...extra.map(n => n.toLowerCase())]);
     let n = 1; while (used.has(`${prefix}${n}`.toLowerCase())) n++; return `${prefix}${n}`;
+  }
+  function sameRouteEndpoint(a: Endpoint, b: Endpoint): boolean {
+    if (a.kind === 'port') return b.kind === 'port' && a.instanceId === b.instanceId && a.portId === b.portId;
+    if (a.kind === 'junction') return b.kind === 'junction' && a.junctionId === b.junctionId;
+    return b.kind === 'dangling' && a.position.x === b.position.x && a.position.y === b.position.y;
   }
   function execute(intent: Intent): EditReceipt {
     const p = session.design(), s = p.sheets[0]!;
@@ -96,6 +109,21 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
         if (!a || !b) { result = fail('MISSING_ENDPOINT'); break; }
         const wireId = id(); result = apply([{ op: 'wire.add', sheetId: s.id, wire: { id: wireId, from: intent.from, to: intent.to, waypoints: a.x === b.x || a.y === b.y ? [] : [{ x: b.x, y: a.y }] } }]); selection = [wireId]; break;
       }
+      case 'wire-route': {
+        if (locked || fileBusy) { result = fail(locked ? 'EDIT_LOCKED' : 'FILE_BUSY'); break; }
+        const { design, routeToken, wireId, offset } = intent;
+        if (routeToken !== wireRouteToken || design !== cached.design || design.projectId !== p.projectId || design.revision !== p.revision ||
+            design.formatVersion !== p.formatVersion || design.modelSet.id !== p.modelSet.id || design.modelSet.version !== p.modelSet.version) {
+          result = fail('STALE_WIRE_ROUTE'); break;
+        }
+        const captured = straightWireRoute(design, wireId), current = straightWireRoute(p, wireId);
+        if (!captured || !current || !(['from', 'to'] as const).every(side =>
+          sameRouteEndpoint(captured.wire[side], current.wire[side]) &&
+          captured[side].x === current[side].x && captured[side].y === current[side].y)) {
+          result = fail('STALE_WIRE_ROUTE'); break;
+        }
+        result = planned(planWireRoute(p, wireId, offset)); break;
+      }
       case 'split': {
         const junctionId = id(), tailId = id(), split = planSplit(p, intent.wireId, intent.point, junctionId, tailId);
         if (!split.ok) { result = split; break; }
@@ -118,11 +146,11 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
     if (result.ok) publish();
     return { ok: result.ok, diagnostics: result.diagnostics, ...(result.ok && selection ? { selection } : {}) };
   }
-  return Object.freeze({
+  const client: EditorClient = {
     run: () => {
       if (locked || fileBusy) return Promise.reject(new Error('Stop/finish file action before Run'));
-      locked = true; const ticket = ++runTicket;
-      // Accepted authoring has already been queued; only later intents are fenced.
+      locked = true; wireRouteToken = Symbol(); const ticket = ++runTicket;
+      // Ordinary authoring already queued still drains; route drafts are fenced at execution.
       const next = queue.then(() => { if (ticket !== runTicket) return; controller.start(session.design(), document); });
       queue = next.then(() => undefined, () => undefined); return next;
     },
@@ -132,7 +160,7 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
     getSnapshot: () => cached, subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     fileTransaction: <T,>(action: (port: FileTransaction) => Promise<T>): Promise<T> => {
       if (fileBusy) return Promise.reject(new Error('Another file transaction is busy'));
-      fileBusy = true;
+      fileBusy = true; wireRouteToken = Symbol();
       const next = queue.then(async () => {
         let active = true;
         const check = () => { if (!active) throw new Error('Expired file transaction'); };
@@ -146,7 +174,15 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
       }).finally(() => { fileBusy = false; });
       queue = next.then(() => undefined, () => undefined); return next;
     },
-    dispatch: (intent: Intent) => { if (locked || fileBusy) return Promise.resolve({ ok: false, diagnostics: [diagnostic(locked ? 'EDIT_LOCKED' : 'FILE_BUSY')] }); const next = queue.then(() => execute(intent)); queue = next.then(() => undefined, () => undefined); return next; },
+    dispatch: (intent: Intent) => {
+      if (locked || fileBusy) return Promise.resolve({ ok: false, diagnostics: [diagnostic(locked ? 'EDIT_LOCKED' : 'FILE_BUSY')] });
+      const next = queue.then(() => execute(intent)); queue = next.then(() => undefined, () => undefined); return next;
+    },
     inspect: () => { const r = serializeProject(session.design()); return r.ok ? r.value : r.diagnostics.map(d => d.code).join('\n'); },
-    preflight: () => runReadiness(session.design()) });
+    preflight: () => runReadiness(session.design())
+  };
+  Object.defineProperty(client, wireRouteBasis, {
+    value: (): WireRouteBasis | null => locked || fileBusy ? null : { design: cached.design, routeToken: wireRouteToken }
+  });
+  return Object.freeze(client);
 }

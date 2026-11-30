@@ -1,7 +1,7 @@
 import { isolateData } from '../persistence/json';
 import { getDefinition } from '../catalog';
 import { applyOperations, operationsFor, validateOperations } from '../commands';
-import { endpointPosition, wirePoints } from '../domain/geometry';
+import { boundedPoint, COORDINATE_LIMIT, endpointPosition, orthogonalSegment, wirePoints } from '../domain/geometry';
 import { diagnostic, type Endpoint, type Operation, type Operations, type Point, type Project, type Result, type Transform } from '../domain/types';
 function fail(code = 'INVALID_GESTURE'): Result<never> { return { ok: false, category: 'invalid-document', diagnostics: [diagnostic(code)] }; }
 function finish(project: Project, operations: readonly Operation[]): Result<Operations> {
@@ -59,6 +59,26 @@ export function planCopy(project: Project, selection: readonly string[], options
   }
   return finish(project, ops);
 }
+export function straightWireRoute(project: Project, wireId: string) {
+  const sheet = project.sheets[0], wire = sheet?.wires.find(w => w.id === wireId);
+  if (!sheet || !wire || wire.waypoints.length !== 0) return undefined;
+  const from = endpointPosition(sheet, wire.from, project.modelSet.version);
+  const to = endpointPosition(sheet, wire.to, project.modelSet.version);
+  if (!from || !to || !boundedPoint(from) || !boundedPoint(to) || !orthogonalSegment(from, to)) return undefined;
+  return { wire, from, to, axis: from.y === to.y ? 'y' as const : 'x' as const };
+}
+
+/** Offset the straight span without changing either of its ordered endpoints. */
+export function planWireRoute(project: Project, wireId: string, offset: number): Result<Operations> {
+  const straight = straightWireRoute(project, wireId);
+  if (!straight) return fail('INVALID_STRAIGHT_WIRE');
+  if (!Number.isSafeInteger(offset) || offset === 0 || Math.abs(offset) > COORDINATE_LIMIT) return fail('INVALID_ROUTE_OFFSET');
+  const { wire, from, to, axis } = straight;
+  const waypoints = [from, to].map(point => ({ ...point, [axis]: point[axis] + offset }));
+  if (!waypoints.every(boundedPoint)) return fail('COORDINATE_BOUNDS');
+  return finish(project, [{ op: 'wire.replace', wireId: wire.id, from: wire.from, to: wire.to, waypoints }]);
+}
+
 /** Split only at an explicit interior point on the chosen wire; unrelated crossings are untouched. */
 export function planSplit(project: Project, wireId: string, point: Point, junctionId: string, tailId: string): Result<Operations> {
   const sheet = project.sheets[0]!, wire = sheet.wires.find(w => w.id === wireId); if (!wire) return fail('MISSING_TARGET');
