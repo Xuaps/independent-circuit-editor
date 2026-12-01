@@ -1,0 +1,61 @@
+{
+  "format": "circuit-project",
+  "formatVersion": 5,
+  "modelSet": { "id": "core.dc", "version": 5 },
+  "projectId": "project_timed_changeover",
+  "revision": 1,
+  "title": "Timed changeover",
+  "devices": [
+    { "id": "device_enable", "name": "TimerEnable", "kind": "maintainedSwitch", "parameters": {}, "initial": {} },
+    { "id": "device_lamp_nc", "name": "LampNC", "kind": "lamp", "parameters": { "color": "amber" }, "initial": {} },
+    { "id": "device_lamp_no", "name": "LampNO", "kind": "lamp", "parameters": { "color": "green" }, "initial": {} },
+    { "id": "device_supply", "name": "Supply24V", "kind": "dcSupply", "parameters": { "nominalVoltageV": 24 }, "initial": {} },
+    { "id": "device_timer", "name": "OnDelayTimer", "kind": "onDelayTimer", "parameters": {}, "initial": {} }
+  ],
+  "sheets": [{
+    "id": "sheet_timed_changeover",
+    "name": "Timed changeover",
+    "page": { "width": 960, "height": 780, "unit": "du" },
+    "instances": [
+      { "id": "contact_nc", "definition": { "id": "core.timer.ton.contact.nc", "version": 1 }, "deviceId": "device_timer", "label": "NC contact", "variant": "default", "transform": { "position": { "x": 350, "y": 385 }, "rotation": 0, "mirrorX": false }, "parameters": {}, "markings": { "showLabel": true, "showDeviceName": false, "showTerminals": false, "terminalLabels": {} } },
+      { "id": "contact_no", "definition": { "id": "core.timer.ton.contact.no", "version": 1 }, "deviceId": "device_timer", "label": "NO contact", "variant": "default", "transform": { "position": { "x": 350, "y": 525 }, "rotation": 0, "mirrorX": false }, "parameters": {}, "markings": { "showLabel": true, "showDeviceName": false, "showTerminals": false, "terminalLabels": {} } },
+      { "id": "enable", "definition": { "id": "core.switch.spst", "version": 1 }, "deviceId": "device_enable", "label": "Timer enable", "variant": "default", "transform": { "position": { "x": 350, "y": 245 }, "rotation": 0, "mirrorX": false }, "parameters": {}, "markings": { "showLabel": true, "showDeviceName": false, "showTerminals": false, "terminalLabels": {} } },
+      { "id": "lamp_nc", "definition": { "id": "core.lamp", "version": 1 }, "deviceId": "device_lamp_nc", "label": "NC lamp", "variant": "default", "transform": { "position": { "x": 590, "y": 385 }, "rotation": 0, "mirrorX": false }, "parameters": {}, "markings": { "showLabel": true, "showDeviceName": false, "showTerminals": false, "terminalLabels": {} } },
+      { "id": "lamp_no", "definition": { "id": "core.lamp", "version": 1 }, "deviceId": "device_lamp_no", "label": "NO lamp", "variant": "default", "transform": { "position": { "x": 590, "y": 525 }, "rotation": 0, "mirrorX": false }, "parameters": {}, "markings": { "showLabel": true, "showDeviceName": false, "showTerminals": false, "terminalLabels": {} } },
+      { "id": "source", "definition": { "id": "core.dc.supply", "version": 1 }, "deviceId": "device_supply", "label": "Ideal 24 V DC", "variant": "default", "transform": { "position": { "x": 475, "y": 625 }, "rotation": 270, "mirrorX": false }, "parameters": {}, "markings": { "showLabel": true, "showDeviceName": false, "showTerminals": true, "terminalLabels": {} } },
+      { "id": "timer_coil", "definition": { "id": "core.timer.ton.coil", "version": 1 }, "deviceId": "device_timer", "label": "On-delay timer", "variant": "default", "transform": { "position": { "x": 590, "y": 245 }, "rotation": 0, "mirrorX": false }, "parameters": {}, "markings": { "showLabel": true, "showDeviceName": false, "showTerminals": false, "terminalLabels": {} } }
+    ],
+    "junctions": [
+      { "id": "feed_nc", "position": { "x": 160, "y": 385 } },
+      { "id": "feed_no", "position": { "x": 160, "y": 525 } },
+      { "id": "return_nc", "position": { "x": 790, "y": 385 } },
+      { "id": "return_no", "position": { "x": 790, "y": 525 } }
+    ],
+    "wires": [
+      { "id": "coil_feed", "from": { "kind": "junction", "junctionId": "feed_nc" }, "to": { "kind": "port", "instanceId": "enable", "portId": "p1" }, "waypoints": [{ "x": 160, "y": 245 }] },
+      { "id": "coil_load", "from": { "kind": "port", "instanceId": "enable", "portId": "p2" }, "to": { "kind": "port", "instanceId": "timer_coil", "portId": "a1" }, "waypoints": [] },
+      { "id": "coil_return", "from": { "kind": "port", "instanceId": "timer_coil", "portId": "a2" }, "to": { "kind": "junction", "junctionId": "return_nc" }, "waypoints": [{ "x": 790, "y": 245 }] },
+      { "id": "feed_rail", "from": { "kind": "junction", "junctionId": "feed_no" }, "to": { "kind": "junction", "junctionId": "feed_nc" }, "waypoints": [] },
+      { "id": "nc_feed", "from": { "kind": "junction", "junctionId": "feed_nc" }, "to": { "kind": "port", "instanceId": "contact_nc", "portId": "p1" }, "waypoints": [] },
+      { "id": "nc_load", "from": { "kind": "port", "instanceId": "contact_nc", "portId": "p2" }, "to": { "kind": "port", "instanceId": "lamp_nc", "portId": "p1" }, "waypoints": [] },
+      { "id": "nc_return", "from": { "kind": "port", "instanceId": "lamp_nc", "portId": "p2" }, "to": { "kind": "junction", "junctionId": "return_nc" }, "waypoints": [] },
+      { "id": "no_feed", "from": { "kind": "junction", "junctionId": "feed_no" }, "to": { "kind": "port", "instanceId": "contact_no", "portId": "p1" }, "waypoints": [] },
+      { "id": "no_load", "from": { "kind": "port", "instanceId": "contact_no", "portId": "p2" }, "to": { "kind": "port", "instanceId": "lamp_no", "portId": "p1" }, "waypoints": [] },
+      { "id": "no_return", "from": { "kind": "port", "instanceId": "lamp_no", "portId": "p2" }, "to": { "kind": "junction", "junctionId": "return_no" }, "waypoints": [] },
+      { "id": "return_rail", "from": { "kind": "junction", "junctionId": "return_nc" }, "to": { "kind": "junction", "junctionId": "return_no" }, "waypoints": [] },
+      { "id": "supply_feed", "from": { "kind": "port", "instanceId": "source", "portId": "plus" }, "to": { "kind": "junction", "junctionId": "feed_no" }, "waypoints": [{ "x": 160, "y": 625 }] },
+      { "id": "supply_return", "from": { "kind": "junction", "junctionId": "return_no" }, "to": { "kind": "port", "instanceId": "source", "portId": "minus" }, "waypoints": [{ "x": 790, "y": 625 }] }
+    ],
+    "annotations": [
+      { "id": "note_01_predict", "position": { "x": 160, "y": 54 }, "text": "Predict: Which lamp is lit before the delay ends?" },
+      { "id": "note_02_start", "position": { "x": 160, "y": 80 }, "text": "Run with Timer enable OFF: NC lit, NO dark." },
+      { "id": "note_03_wait", "position": { "x": 160, "y": 106 }, "text": "Set TimerEnable ON. NC stays lit until the delay ends." },
+      { "id": "note_04_change", "position": { "x": 160, "y": 132 }, "text": "After 1,000 virtual ms of continuous ON: NC dark, NO lit." },
+      { "id": "note_05_reset", "position": { "x": 160, "y": 158 }, "text": "Set TimerEnable OFF: NC lit, NO dark; the delay resets." },
+      { "id": "note_06_key", "position": { "x": 160, "y": 190 }, "text": "NC = normally closed · NO = normally open · Both use one timer" },
+      { "id": "note_07_pulse", "position": { "x": 160, "y": 694 }, "text": "Try ON, then OFF before the delay ends: the lamps do not swap." },
+      { "id": "note_08_fresh", "position": { "x": 160, "y": 720 }, "text": "The next ON needs the full delay." },
+      { "id": "note_09_scope", "position": { "x": 160, "y": 748 }, "text": "Ideal DC simulation · Virtual time, not hardware timing." }
+    ]
+  }]
+}

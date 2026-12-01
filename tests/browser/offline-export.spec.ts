@@ -12,6 +12,7 @@ let oracle: typeof import('../../src/core/persistence') & typeof import('../../s
 let oracleDir: string;
 const comparisonAssetPath = '/pushbutton-comparison.circuit.json';
 const interlockAssetPath = '/relay-interlock.circuit.json';
+const timedAssetPath = '/timed-changeover.circuit.json';
 test.beforeAll(async () => {
   oracleDir = await mkdtemp(join(tmpdir(), 'export-oracle-'));
   const outfile = join(oracleDir, 'oracle.mjs');
@@ -36,6 +37,7 @@ for (const stalePath of ['/', '/index.html']) {
       ['/selfhold.circuit.json', await readFile(join(dist, 'selfhold.circuit.json'))],
       [comparisonAssetPath, await readFile(join(dist, comparisonAssetPath.slice(1)))],
       [interlockAssetPath, await readFile(join(dist, interlockAssetPath.slice(1)))],
+      [timedAssetPath, await readFile(join(dist, timedAssetPath.slice(1)))],
     ]);
     for (const name of await readdir(join(dist, 'assets'))) {
       files.set(`/assets/${name}`, await readFile(join(dist, 'assets', name)));
@@ -93,7 +95,7 @@ test('real production service worker precache controls page and restarts offline
   const cache = await page.evaluate(async () => { const keys = await caches.keys(); const own = keys.filter(k => k.startsWith('independent-circuit-static-')); return { own, paths: await Promise.all(own.map(async k => (await (await caches.open(k)).keys()).map(r => new URL(r.url).pathname))), controlled: !!navigator.serviceWorker.controller }; });
   expect(cache.controlled).toBe(true); expect(cache.own).toHaveLength(1); expect(cache.own[0]).toMatch(/[a-f0-9]{20}$/);
   expect(cache.paths[0]).toContain('/index.html'); expect(cache.paths[0]).toContain('/selfhold.circuit.json'); expect(cache.paths[0]).toContain(comparisonAssetPath);
-  expect(cache.paths[0]?.every(p => ['/', '/index.html', '/selfhold.circuit.json', comparisonAssetPath, interlockAssetPath].includes(p) || p.startsWith('/assets/'))).toBe(true);
+  expect(cache.paths[0]?.every(p => ['/', '/index.html', '/selfhold.circuit.json', comparisonAssetPath, interlockAssetPath, timedAssetPath].includes(p) || p.startsWith('/assets/'))).toBe(true);
   await page.evaluate(async () => { await (await caches.open('unrelated-cache')).put('/other', new Response('keep')); });
   await context.setOffline(true); await page.reload();
   await expect(page.getByRole('heading', { name: 'Independent Circuit Editor' })).toBeVisible(); await page.locator('.file-feedback > summary').click(); await expect(page.getByText('Offline ready', { exact: false })).toBeVisible();
@@ -207,6 +209,59 @@ test('real production service worker caches and runs the relay interlock lesson 
   await page.getByRole('button', { name: 'Stop simulation', exact: true }).click();
   expect(await graph(page)).toEqual(lesson);
   expect(errors).toEqual([]);
+});
+
+test('the installed production editor opens and runs the timed changeover lesson offline', async ({ page, context }) => {
+  await page.goto('/');
+  await page.locator('.file-feedback > summary').click();
+  await expect(page.getByText('Offline ready', { exact: false })).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => {
+    const active = (await navigator.serviceWorker.getRegistration('/'))?.active;
+    return active?.state === 'activated' && active === navigator.serviceWorker.controller;
+  })).toBe(true);
+  const cached = await page.evaluate(async path => {
+    const own = (await caches.keys()).filter(key => key.startsWith('independent-circuit-static-'));
+    return own.length === 1 && !!(await (await caches.open(own[0]!)).match(path));
+  }, timedAssetPath);
+  expect(cached, 'active installation precaches the timed lesson before it has ever been opened').toBe(true);
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Independent Circuit Editor', exact: true })).toBeVisible();
+  await inspectProject(page);
+  await moreFiles(page);
+  const load = page.getByRole('button', { name: 'Load timed changeover lesson', exact: true });
+  await expect(load).toBeEnabled();
+  const [response] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === timedAssetPath, { timeout: 5_000 }),
+    page.waitForEvent('dialog', { timeout: 5_000 }).then(dialog => dialog.accept('Discard')),
+    load.click(),
+  ]);
+  expect(response.ok()).toBe(true);
+  expect(response.fromServiceWorker()).toBe(true);
+  // Inspect bytes through the offline page's Fetch API. Chromium can deliver the
+  // body to the app while its out-of-page response inspector reports zero bytes.
+  const offlineBytes = await page.evaluate(async path => {
+    const cachedResponse = await fetch(path);
+    if (!cachedResponse.ok) throw new Error(`Offline lesson read returned ${cachedResponse.status}`);
+    return [...new Uint8Array(await cachedResponse.arrayBuffer())];
+  }, timedAssetPath);
+  const shipped = await readFile(join('dist/ui', timedAssetPath.slice(1)));
+  expect(Buffer.from(offlineBytes).equals(shipped), 'offline fetch returned the exact shipped lesson').toBe(true);
+  await expect(page.getByRole('heading', { name: 'Objects (7 symbols)', exact: true })).toBeVisible();
+  const lesson = await graph(page);
+  expect(lesson).toMatchObject({ title: 'Timed changeover', projectId: 'project_timed_changeover', formatVersion: 5,
+    modelSet: { id: 'core.dc', version: 5 } });
+  const [worker] = await Promise.all([
+    page.waitForEvent('worker', { timeout: 5_000 }),
+    page.getByRole('button', { name: 'Run', exact: true }).click(),
+  ]);
+  expect(worker.url()).toMatch(/\/assets\/worker-.*\.js$/);
+  for (const [id, lit] of [['lamp_nc', true], ['lamp_no', false]] as const) {
+    await expect(page.locator(`[data-instance="${id}"] .runtime-glyph`)).toHaveAttribute('data-on', String(lit));
+  }
+  await page.getByRole('button', { name: 'Stop simulation', exact: true }).click();
+  expect(await graph(page)).toEqual(lesson);
 });
 
 test('actual standalone SVG download parses hostile labels as inert text; design print hides authoring and overlays', async ({ page }) => {
