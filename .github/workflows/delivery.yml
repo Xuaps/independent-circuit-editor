@@ -97,6 +97,8 @@ jobs:
 
       - name: Build once
         run: npm run build
+        env:
+          VITE_EDITOR_SOURCE_REVISION: ${{ steps.source.outputs.sha }}
 
       - name: Test the built CLI
         run: npm run test:integration:built
