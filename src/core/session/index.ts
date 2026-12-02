@@ -8,7 +8,8 @@ export function createSession(input: unknown) {
   const editor = created.value;
   let engine: Engine | undefined, mode: 'Editing' | 'Running' | 'Paused' | 'Faulted' = 'Editing', generation = 0;
   const reject = (code: string) => ({ ok: false as const, category: 'invalid-document' as const, diagnostics: [diagnostic(code)] });
-  function synchronize() { if (engine && engine.view().status !== 'active' && mode !== 'Editing') mode = 'Faulted'; }
+  function synchronize() { if (engine && engine.status() !== 'active' && mode !== 'Editing') mode = 'Faulted'; }
+  function currentMode() { synchronize(); return mode; }
   function view() { synchronize(); return snapshot({ mode, generation, design: editor.snapshot(), dirty: editor.dirty(), history: editor.history(), runtime: engine?.view() ?? null }); }
   function edit<T>(action: () => T): T | ReturnType<typeof reject> { return mode === 'Editing' ? action() : reject('EDIT_LOCKED'); }
   function run(runId: string, limits: Partial<RuntimeLimits> = {}, initial: unknown = []) {
@@ -68,7 +69,7 @@ export function createSession(input: unknown) {
     generation = Math.min(Number.MAX_SAFE_INTEGER, generation + 1); mode = 'Editing';
     return { ok: true, value: view(), diagnostics: [] };
   }
-  return { ok: true as const, value: Object.freeze({ view, run, input: inputAction, drive, pause, resume, step, releaseAndPause,
+  return { ok: true as const, value: Object.freeze({ view, currentMode, run, input: inputAction, drive, pause, resume, step, releaseAndPause,
     stop: () => stop(), reset: () => stop(true),
     cancel: () => { if (mode === 'Running' || mode === 'Paused') { engine!.clear('cancel'); synchronize(); } return view(); },
     apply: (ops: unknown) => edit(() => editor.apply(ops)), dryRun: (ops: unknown) => edit(() => editor.dryRun(ops)),
