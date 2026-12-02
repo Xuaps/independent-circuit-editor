@@ -76,6 +76,11 @@ test('held Enter removes once; fresh Enter opens Edit route and keyboard Undo re
   const wire = buttonNamed(page, 'Wire 1'), remove = removeAction(page);
   const inspector = wiringInspector(page), edit = inspector.getByRole('button', { name: 'Edit route', exact: true });
   const preview = inspector.getByText('Route preview — not saved', { exact: true });
+  const canvas = page.getByRole('img', { name: 'Circuit drawing canvas', exact: true });
+  const previewShape = canvas.locator('polyline[stroke-dasharray="6 4"]');
+  const dragHandle = canvas.locator('g[cursor="ns-resize"]').filter({
+    has: page.locator('title').filter({ hasText: /^Drag the span to move the route preview$/ }),
+  });
   await wire.click();
   await remove.evaluate(control => {
     control.addEventListener('keydown', event => {
@@ -109,6 +114,10 @@ test('held Enter removes once; fresh Enter opens Edit route and keyboard Undo re
   await page.keyboard.press('Enter');
   const apply = buttonNamed(page, 'Apply route');
   await expect(apply).toBeEnabled();
+  await expect(previewShape).toBeVisible();
+  await expect(previewShape).toHaveAttribute('points', '180,200 180,190 460,190 460,200');
+  await expect(dragHandle).toBeVisible();
+  await expect(dragHandle).toHaveAttribute('transform', 'translate(320 190) rotate(0)');
   await apply.focus();
   await expect(apply).toBeFocused();
   await page.keyboard.press('ControlOrMeta+z');
@@ -116,6 +125,8 @@ test('held Enter removes once; fresh Enter opens Edit route and keyboard Undo re
   await expect(buttonNamed(page, 'Undo (0)')).toBeDisabled();
   await expect(buttonNamed(page, 'Redo (1)')).toBeEnabled();
   await expect(preview).toHaveCount(0);
+  await expect(previewShape).toHaveCount(0);
+  await expect(dragHandle).toHaveCount(0);
   await expect(wire).toHaveAttribute('aria-pressed', 'true');
   await expect(remove).toBeFocused();
 });
@@ -278,4 +289,82 @@ test('file and Run locks hide Remove detour; exact saved v5 bytes reopen with un
   const after = await runStraightenCircuit(page, async () => { expect(await graph(page)).toEqual(straightened); });
   expect(after).toEqual(before);
   expect(await graph(page)).toEqual(straightened);
+});
+
+test('timed lesson locks Remove detour; Cancel preserves the selected detour and Discard clears it', async ({ page }) => {
+  const detoured = await openDetouredV5(page);
+  const wire = buttonNamed(page, 'Wire 1');
+  const remove = wiringInspector(page).locator('button').filter({ hasText: /^Remove detour$/ });
+  const newProject = buttonNamed(page, 'New');
+  const load = buttonNamed(page, 'Load timed changeover lesson');
+  const moreFiles = page.getByText('More files', { exact: true });
+  const fileStatus = page.getByTestId('file-status');
+  const selection = page.getByRole('region', { name: 'Drawing workspace', exact: true }).locator('.drawing-status span');
+
+  await wire.click();
+  await remove.click();
+  await buttonNamed(page, 'Undo (1)').click();
+  const restored = { ...detoured, revision: detoured.revision + 2 };
+  await expect.poll(() => graph(page)).toEqual(restored);
+  await expect(buttonNamed(page, 'Undo (0)')).toBeDisabled();
+  await expect(buttonNamed(page, 'Redo (1)')).toBeEnabled();
+  await expect(wire).toHaveAttribute('aria-pressed', 'true');
+  await expect(selection).toHaveText(/ · Selected 1$/);
+  await expect(remove).toBeEnabled();
+
+  await moreFiles.click();
+  const lessonRequest = new URL('/timed-changeover.circuit.json', page.url()).href;
+  let releaseLessonRequest!: () => void;
+  const lessonRequestReleased = new Promise<void>(resolve => { releaseLessonRequest = resolve; });
+  await page.route(lessonRequest, async route => {
+    await lessonRequestReleased;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await Promise.all([
+      page.waitForRequest(lessonRequest, { timeout: 5_000 }),
+      load.click({ timeout: 5_000 }),
+    ]);
+    await expect(newProject).toBeDisabled();
+    await expect(remove).toHaveCount(0);
+    expect(await graph(page)).toEqual(restored);
+    await expect(buttonNamed(page, 'Undo (0)')).toBeDisabled();
+    await expect(buttonNamed(page, 'Redo (1)')).toBeDisabled();
+    await expect(wire).toHaveAttribute('aria-pressed', 'true');
+    await expect(selection).toHaveText(/ · Selected 1$/);
+
+    const prompt = page.waitForEvent('dialog', { timeout: 5_000 });
+    releaseLessonRequest();
+    const dialog = await prompt;
+    const details = [dialog.type(), dialog.defaultValue(), dialog.message()];
+    const expected = ['prompt', 'Cancel', 'Unsaved or unconfirmed work. Type Save, Discard, or Cancel. Only APPLIED form changes are saved.'];
+    if (details.some((value, i) => value !== expected[i])) await dialog.dismiss();
+    expect(details).toEqual(expected);
+    await dialog.accept('Cancel');
+  } finally {
+    releaseLessonRequest();
+  }
+  await expect(fileStatus).toContainText('Switch canceled; drawing and history preserved.');
+  await expect(newProject).toBeEnabled();
+  expect(await graph(page)).toEqual(restored);
+  await expect(buttonNamed(page, 'Undo (0)')).toBeDisabled();
+  await expect(buttonNamed(page, 'Redo (1)')).toBeEnabled();
+  await expect(wire).toHaveAttribute('aria-pressed', 'true');
+  await expect(selection).toHaveText(/ · Selected 1$/);
+  await expect(remove).toBeVisible();
+  await expect(remove).toBeEnabled();
+
+  await moreFiles.click();
+  await Promise.all([
+    page.waitForEvent('dialog', { timeout: 5_000 }).then(dialog => dialog.accept('Discard')),
+    load.click({ timeout: 5_000 }),
+  ]);
+  await expect(fileStatus).toContainText('Design opened — unconfirmed. No overwrite handle associated.');
+  await expect(newProject).toBeEnabled();
+  expect(await graph(page)).toMatchObject({ title: 'Timed changeover', projectId: 'project_timed_changeover', revision: 1,
+    formatVersion: 5, modelSet: { id: 'core.dc', version: 5 } });
+  await expect(buttonNamed(page, 'Undo (0)')).toBeDisabled();
+  await expect(buttonNamed(page, 'Redo (0)')).toBeDisabled();
+  await expect(selection).toHaveText(/ · Selected 0$/);
+  await expect(remove).toHaveCount(0);
 });
