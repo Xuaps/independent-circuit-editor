@@ -69,4 +69,54 @@ describe('actual worker entry with injected host clock (shared engine, no fake p
     expect(h.last().runtime?.history).toHaveLength(64); expect(h.last().runtime!.history[0]!.atMs).toBeGreaterThan(0);
     expect(h.frames.every(f => !f.runtime || f.runtime.history.length <= 64)).toBe(true);
   });
+  it('does not clone accumulated runtime history on a non-publishing clock tick', async () => {
+    const h = await harness();
+    vi.advanceTimersByTime(125);
+    h.send({ kind: 'input', instanceId: 'instance2', action: 'press' });
+    const pressed = (runtime: NonNullable<Publication['runtime']>) =>
+      runtime.live.find(o => o.target.kind === 'device' && o.target.id === 'device2' && o.observable === 'pressed')?.value;
+    const press = h.last().runtime!;
+    expect(h.last().mode).toBe('Running');
+    expect(press.timeMs).toBe(125);
+    expect(press.processedEvents).toBe(1);
+    expect(pressed(press)).toEqual({ quality: 'known', value: true });
+    const historyLength = press.history.length;
+    expect(historyLength).toBeGreaterThan(0);
+    const posts = h.frames.length;
+    const hasRuntimeHistory = (value: unknown) =>
+      value !== null && typeof value === 'object' &&
+      'runId' in value && value.runId === press.runId &&
+      'history' in value && Array.isArray(value.history);
+
+    const clone = vi.spyOn(globalThis, 'structuredClone');
+    let runtimeHistoryClones: number;
+    try {
+      vi.advanceTimersByTime(25);
+      runtimeHistoryClones = clone.mock.calls.filter(([value]) =>
+        hasRuntimeHistory(value) ||
+        (value !== null && typeof value === 'object' && 'runtime' in value && hasRuntimeHistory(value.runtime))
+      ).length;
+    } finally {
+      clone.mockRestore();
+    }
+    expect(h.frames).toHaveLength(posts);
+    expect(h.last().runtime?.timeMs).toBe(125);
+    expect(runtimeHistoryClones).toBe(0);
+
+    // Input commits at the current core time, before any later tick can catch it up.
+    h.send({ kind: 'input', instanceId: 'instance2', action: 'release' });
+    expect(h.frames).toHaveLength(posts + 1);
+    const release = h.last().runtime!;
+    expect(release.timeMs).toBe(150);
+    expect(release.history).toHaveLength(historyLength + 1);
+    expect(release.history.at(-1)?.atMs).toBe(150);
+    expect(release.processedEvents).toBe(press.processedEvents + 1);
+    expect(pressed(release)).toEqual({ quality: 'known', value: false });
+
+    vi.advanceTimersByTime(100);
+    expect(h.frames).toHaveLength(posts + 2);
+    expect(h.last().runtime?.timeMs).toBe(250);
+    expect(h.last().runtime?.history).toEqual(release.history);
+    expect(h.last().runtime?.processedEvents).toBe(release.processedEvents);
+  });
 });
