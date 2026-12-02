@@ -202,7 +202,7 @@ function createRuntime(input: unknown, runId: string, lower: Partial<RuntimeLimi
     live = unavailable('unknown', kind === 'cancel' ? 'INTERRUPTED' : 'STOPPED'); publication++;
     if (kind === 'cancel') diagnostics = wireDiagnostics([diagnostic('INTERRUPTED')], time);
   }
-  const engine = Object.freeze({ view, request: (r: unknown) => request(r), validateActions: (a: unknown) => validateActions(a), initialize, drive, releaseAll, clear, identity: snapshot({ projectId: p.projectId, revision: p.revision, modelSet: p.modelSet }), instance: (id: string): Instance | undefined => byInstance.get(id) });
+  const engine = Object.freeze({ view, status: () => status, request: (r: unknown) => request(r), validateActions: (a: unknown) => validateActions(a), initialize, drive, releaseAll, clear, identity: snapshot({ projectId: p.projectId, revision: p.revision, modelSet: p.modelSet }), instance: (id: string): Instance | undefined => byInstance.get(id) });
   return { ok: true as const, value: { engine, advance, active: () => status === 'active',
     hasDueAt: (atMs: number) => nextWork(atMs, true)?.dueTime === atMs }, diagnostics: [] };
 }
