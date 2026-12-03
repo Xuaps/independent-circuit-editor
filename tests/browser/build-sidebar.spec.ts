@@ -1,0 +1,196 @@
+import { expect, test, type Page } from '@playwright/test';
+import { browseParts, build, graph, open, partBrowser, partTile, place, reveal, revealObjects } from './helpers/authoring';
+
+const families = [
+  ['Power & lamps', ['DC source', 'Lamp']],
+  ['Switches & buttons', ['NO pushbutton', 'NC pushbutton (Stop)', 'Maintained ON/OFF switch (SPST)']],
+  ['Relays', ['Relay coil', 'Relay NO contact', 'Relay NC contact']],
+  ['A/B selection', ['A/B selector (controller)', 'Linked selector contact (2 terminals)']],
+  ['Timers', ['On-delay timer coil (fixed 1 virtual second)', 'Timed NO contact (link to timer)', 'Timed NC contact (link to timer)']],
+] as const;
+const drawing = (page: Page) => page.getByRole('region', { name: 'Drawing workspace', exact: true });
+const search = (page: Page) => build(page).getByLabel('Find a part', { exact: true });
+const tiles = (page: Page) => partBrowser(page).locator('.palette').getByRole('button');
+const toolState = (page: Page) => drawing(page).locator('.drawing-status > span');
+const history = (page: Page, name: string) => page.getByRole('navigation', { name: 'History', exact: true }).getByRole('button', { name, exact: true });
+
+test('keyboard pickup focuses Drawing, not canvas; held Enter is not a placement', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  const before = await graph(page);
+  const lamp = partTile(page, 'Lamp');
+  const canvas = drawing(page).getByRole('img', { name: 'Circuit drawing canvas' });
+  await expect(lamp).toBeInViewport();
+  await expect(drawing(page).getByRole('link', { name: 'Back to Build' })).toBeHidden();
+  await lamp.focus();
+  await page.keyboard.down('Enter');
+  try {
+    await expect(drawing(page)).toBeFocused();
+    await expect(canvas).not.toBeFocused();
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await expect(drawing(page).getByRole('status')).toContainText('Place Lamp.');
+    await expect(lamp).toHaveAttribute('aria-pressed', 'true');
+    await expect(drawing(page).getByRole('button', { name: 'Rotate preview right' })).toBeVisible();
+    await expect(history(page, 'Undo (0)')).toBeDisabled();
+    expect(await graph(page)).toEqual(before);
+  } finally { await page.keyboard.up('Enter'); }
+
+  // Move naturally through the Drawing toolbar from the focused region.
+  for (let n = 0; n < 8 && !await canvas.evaluate(node => node === document.activeElement); n++) await page.keyboard.press('Tab');
+  await expect(canvas).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(history(page, 'Undo (1)')).toBeEnabled();
+  const first = (await graph(page)).sheets[0]!.instances[0]!;
+  expect(first).toMatchObject({ definition: { id: 'core.lamp' }, transform: { position: { x: 100, y: 100 } } });
+  for (let n = 0; n < 6; n++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(history(page, 'Undo (2)')).toBeEnabled();
+  const second = (await graph(page)).sheets[0]!.instances.find(item => item.id !== first.id)!;
+  expect(second).toMatchObject({ definition: first.definition, transform: { position: { x: 160, y: 100 } } });
+  await expect(toolState(page)).toHaveText(/Tool: Lamp.*Selected 1/);
+  await expect(canvas.locator(`[data-instance="${second.id}"]`)).toHaveClass('selected');
+  await page.keyboard.press('Escape');
+  await expect(toolState(page)).toHaveText(/Tool: select/);
+  expect((await graph(page)).sheets[0]!.instances).toHaveLength(2);
+  await history(page, 'Undo (2)').click();
+  expect((await graph(page)).sheets[0]!.instances).toEqual([first]);
+});
+
+test('exclusive families cover v5; global search and Clear preserve history, selection and the armed tool', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await open(page);
+  const canvas = drawing(page).getByRole('img', { name: 'Circuit drawing canvas' });
+  const width = () => canvas.evaluate(el => el.getBoundingClientRect().width);
+  expect(await width()).toBe(604); // 1024px minus the existing 170px and 250px columns.
+  const input = search(page);
+  await expect(input).toBeVisible();
+  await expect(partBrowser(page).getByRole('button', { expanded: true })).toHaveText('Power & lamps');
+  const lamp = await place(page, 'Lamp', 330, 350);
+  const selected = canvas.locator('.selected[data-instance]');
+  await expect(selected).toHaveAttribute('data-instance', lamp.id);
+  const before = await graph(page);
+  const state = await toolState(page).innerText();
+  for (const [family, names] of families) {
+    await browseParts(page, family);
+    await expect(partBrowser(page).getByRole('button', { expanded: true })).toHaveText(family);
+    await expect(tiles(page)).toHaveText([...names]);
+  }
+  await browseParts(page, 'Relays');
+  for (const [query, label] of [
+    ['on   delay', families[4][1][0]], ['a b selector', families[3][1][0]], ['on off', families[1][1][2]],
+    ['timed NC contact', families[4][1][2]], ['core.timer.ton.contact.nc', families[4][1][2]],
+  ] as const) {
+    await input.fill(query);
+    await expect(tiles(page)).toHaveText([label]);
+    await expect(input).toBeFocused();
+  }
+  await input.press('Enter');
+  await expect(input).toBeFocused();
+  await input.fill('not a part');
+  await expect(partBrowser(page).getByText('No matching parts in this profile.')).toBeVisible();
+  await expect(tiles(page)).toHaveCount(0);
+  await build(page).getByRole('button', { name: 'Clear search', exact: true }).click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('');
+  await expect(partBrowser(page).getByRole('button', { expanded: true })).toHaveText('Relays');
+  await expect(tiles(page)).toHaveText([...families[2][1]]);
+  expect(await graph(page)).toEqual(before);
+  await expect(toolState(page)).toHaveText(state);
+  await expect(selected).toHaveAttribute('data-instance', lamp.id);
+  await expect(history(page, 'Undo (1)')).toBeEnabled();
+  await expect(history(page, 'Redo (0)')).toBeDisabled();
+  expect(await width()).toBe(604);
+});
+
+test('390px pickup and Back to Build move focus; objects, devices and tools stay reachable during search', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const objectCount = build(page).getByRole('heading', { level: 3, name: /^Objects \(\d+ symbols\)$/ });
+  const listSummary = build(page).locator('summary').filter({ hasText: /^Object list$/ });
+  const list = listSummary.locator('..');
+  await expect(build(page).locator('.object-browser details[open]')).toHaveCount(0);
+  await expect(objectCount).toHaveCount(1);
+  await expect(objectCount).toBeVisible();
+  await expect(objectCount).toHaveText('Objects (0 symbols)');
+  await expect(listSummary).toBeVisible();
+  await revealObjects(page);
+  await expect(list).toHaveAttribute('open', '');
+  await listSummary.click();
+  await expect(list).not.toHaveAttribute('open');
+  await partTile(page, 'Lamp').click();
+  await expect(drawing(page)).toBeFocused();
+  await expect(drawing(page)).toBeInViewport();
+  await expect(history(page, 'Undo (0)')).toBeDisabled();
+  const back = drawing(page).getByRole('link', { name: 'Back to Build' });
+  await expect(back).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Tab');
+  await expect(back).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(build(page)).toBeFocused();
+  await expect(build(page)).toBeInViewport();
+  await page.keyboard.press('Tab');
+  await expect(search(page)).toBeFocused();
+
+  const lamp = await place(page, 'Lamp', 400, 400);
+  await expect(list).not.toHaveAttribute('open');
+  await expect(objectCount).toHaveCount(1);
+  await expect(objectCount).toBeVisible();
+  await expect(objectCount).toHaveText('Objects (1 symbols)');
+  const before = await graph(page);
+  const name = before.devices.find(device => device.id === lamp.deviceId)!.name;
+  const status = drawing(page).locator('.drawing-status');
+  await search(page).fill('not a part');
+  await revealObjects(page);
+  await expect(build(page).getByRole('checkbox', { name: `Select ${name} · Lamp`, exact: true })).toBeChecked();
+  await build(page).getByRole('checkbox', { name: `Select ${name} · Lamp`, exact: true }).uncheck();
+  await expect(status).toContainText('Selected 0');
+  await reveal(page, 'Shared devices');
+  await build(page).getByRole('button', { name: `Linked symbols for ${name}`, exact: true }).click();
+  await expect(drawing(page).locator(`[data-instance="${lamp.id}"]`)).toHaveClass('selected');
+  await build(page).getByRole('button', { name: `Device ${name}`, exact: true }).click();
+  await expect(page.getByText(`Selected shared device ${name}`, { exact: false })).toBeVisible();
+  await expect(build(page).getByRole('button', { name: 'Junction tool' })).toBeEnabled();
+  await build(page).getByRole('button', { name: 'Text tool' }).click();
+  await expect(build(page).getByLabel('Annotation text', { exact: true })).toBeVisible();
+  await expect(partBrowser(page).getByText('No matching parts in this profile.')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  expect(await graph(page)).toEqual(before);
+});
+
+test('running and a pending file action preserve the existing Build locks', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'showOpenFilePicker', { value: () => new Promise((_resolve, reject) => {
+      document.documentElement.dataset.sidebarPicker = 'pending';
+      document.addEventListener('cancel-test-picker', () => {
+        delete document.documentElement.dataset.sidebarPicker;
+        reject(new DOMException('cancelled', 'AbortError'));
+      }, { once: true });
+    }) });
+  });
+  await open(page);
+  await place(page, 'DC source', 300, 300);
+  const before = await graph(page);
+  const run = page.getByRole('button', { name: 'Run', exact: true });
+  await run.click();
+  await expect(page.getByRole('heading', { name: 'Simulation — Running' })).toBeVisible();
+  await expect(search(page)).toBeDisabled();
+  await expect(partTile(page, 'Lamp')).toBeDisabled();
+  await expect(build(page).getByRole('button', { name: 'Junction tool' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Stop simulation', exact: true }).click();
+  await expect(search(page)).toBeEnabled();
+  await expect(partTile(page, 'Lamp')).toBeEnabled();
+
+  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-sidebar-picker', 'pending');
+  await expect(page.locator('.authoring')).toHaveAttribute('inert', '');
+  expect(await page.evaluate(() => {
+    const build = document.querySelector('#build')!;
+    build.querySelector('input')!.focus();
+    return build.contains(document.activeElement);
+  })).toBe(false);
+  await page.evaluate(() => document.dispatchEvent(new Event('cancel-test-picker')));
+  await expect(search(page)).toBeEnabled();
+  await expect(drawing(page)).not.toBeFocused();
+  expect(await graph(page)).toEqual(before);
+});

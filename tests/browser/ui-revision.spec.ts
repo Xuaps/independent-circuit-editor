@@ -1,4 +1,4 @@
-import { advanced, moreFiles, reveal, runtimeMenu } from './helpers/authoring';
+import { browseParts, advanced, moreFiles, reveal, runtimeMenu } from './helpers/authoring';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { readFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -96,6 +96,7 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }])
 
 test('placement repeats until Escape and wire remains persistent after explicit endpoints', async ({ page }) => {
   await open(page); const canvas = page.getByRole('img', { name: 'Circuit drawing canvas' });
+  await browseParts(page, 'Switches & buttons');
   await page.getByRole('button', { name: 'NO pushbutton', exact: true }).click(); await canvas.focus(); await page.keyboard.press('Enter'); for (let n = 0; n < 10; n++) await page.keyboard.press('ArrowRight'); await page.keyboard.press('Enter');
   await expect.poll(async () => (await graph(page)).sheets[0]!.instances.length).toBe(2); await page.keyboard.press('Escape');
   await advanced(page); await expect(page.getByRole('button', { name: 'Place at coordinates', exact: true })).toBeDisabled();

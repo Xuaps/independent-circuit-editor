@@ -9,7 +9,7 @@ import {
   timedNo, tonArmed, tonBlank, tonChannels, tonCoil, tonDone, tonInput, tonOff, tonScenario, type TonIds, type TonState,
 } from '../fixtures/catalog-ton-lesson';
 import { timedNcProfile } from '../fixtures/catalog-timed-nc-v5';
-import { bind, connect, graph, open, place, reveal, runtimeMenu } from './helpers/authoring';
+import { browseParts, revealObjects, bind, connect, graph, open, place, reveal, runtimeMenu } from './helpers/authoring';
 
 const coilName = 'On-delay timer coil (fixed 1 virtual second)';
 const contactName = 'Timed NO contact (link to timer)';
@@ -52,8 +52,7 @@ for (const version of [1, 2, 3]) {
     await expect(profile(page)).toContainText(new RegExp(`\\bv${version}\\b`, 'i'));
     await place(page, 'Lamp', 800, 570);
     const draft = await graph(page);
-    await reveal(page, 'Find a part');
-    const search = page.getByLabel('Search definitions', { exact: true });
+    const search = page.getByLabel('Find a part', { exact: true });
     for (const query of ['on-delay timer', 'timed NO contact']) {
       await search.fill(query);
       await expect(tile(page, coilName)).toHaveCount(0);
@@ -91,8 +90,7 @@ test.describe('catalog find natural-spacing', () => {
   ] as const;
 
   async function openSearch(page: Page) {
-    await reveal(page, 'Find a part');
-    const search = page.getByLabel('Search definitions', { exact: true });
+    const search = page.getByLabel('Find a part', { exact: true });
     const tiles = palette(page).locator('.palette').getByRole('button');
     const guidance = palette(page).getByText('Choose New for a separate Expanded v5 design.');
     const catalog = await tiles.allTextContents();
@@ -168,6 +166,7 @@ test('v4 browser worker commits bound TON power, automatic expiry and release in
   expect(await graph(page), 'explicitly opening v4 preserves the fixed on-delay profile').toEqual(tonBlank);
   await expect(profile(page)).toContainText(/\bv4\b.*fixed on-delay/i);
   const source = await place(page, 'DC source', 100, 280);
+  await browseParts(page, 'Switches & buttons');
   const switchName = await palette(page).getByRole('button', { name: /maintained.*switch|switch.*SPST/i }).innerText();
   const enable = await place(page, switchName.trim(), 310, 160);
   const coil = await place(page, coilName, 540, 160);
@@ -183,6 +182,7 @@ test('v4 browser worker commits bound TON power, automatic expiry and release in
   const unassigned = await graph(page);
   expect(unassigned.sheets[0]!.wires).toHaveLength(6);
   expect(unassigned.devices.filter(({ kind }: { kind: string }) => kind === 'onDelayTimer')).toEqual([expect.objectContaining({ id: ids.timer })]);
+  await revealObjects(page);
   await tile(page, `Unassigned · ${contactName}`).click();
   const binding = page.getByRole('combobox', { name: 'Bound device', exact: true });
   await expect(binding.locator('option:checked')).toHaveText('Unassigned');

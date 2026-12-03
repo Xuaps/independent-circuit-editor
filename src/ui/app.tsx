@@ -4,7 +4,7 @@ import { projectGlyph } from './simulation/presentation';
 import { SimulationPanel, SimulationControls } from './simulation/panel';
 import { terminalKey } from '../core/compiler';
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { definitionsFor, getDefinition, isTimedContact, maintainedSwitchId, selectorContactId, selectorControllerId, timedContactId, timedNcContactId, timerCoilId } from '../core/catalog';
+import { definitionsFor, getDefinition, isTimedContact, maintainedSwitchId, selectorContactId, selectorControllerId, timedContactId, timedNcContactId, timerCoilId, type DefinitionId } from '../core/catalog';
 import { endpointPosition } from '../core/domain/geometry';
 import type { Endpoint, Instance, Operation, Point, Transform } from '../core/domain/types';
 import { createLocalClient, type EditorClient, type Intent } from './editor/application';
@@ -17,6 +17,17 @@ import { wireRouteBasis } from './editor/application';
 import './styles/editor.css';
 
 const titles: Record<string, string> = { 'core.dc.supply': 'DC source', 'core.pushbutton.no': 'NO pushbutton', 'core.pushbutton.nc': 'NC pushbutton (Stop)', 'core.relay.coil': 'Relay coil', 'core.relay.contact.no': 'Relay NO contact', 'core.relay.contact.nc': 'Relay NC contact', 'core.lamp': 'Lamp', [maintainedSwitchId]: 'Maintained ON/OFF switch (SPST)', [selectorControllerId]: 'A/B selector (controller)', [selectorContactId]: 'Linked selector contact (2 terminals)', [timerCoilId]: 'On-delay timer coil (fixed 1 virtual second)', [timedContactId]: 'Timed NO contact (link to timer)', [timedNcContactId]: 'Timed NC contact (link to timer)' };
+const partFamilies = {
+  power: 'Power & lamps', switches: 'Switches & buttons', relays: 'Relays', selectors: 'A/B selection', timers: 'Timers',
+} as const;
+type FamilyId = keyof typeof partFamilies;
+const familyForPart: Record<DefinitionId, FamilyId> = {
+  'core.dc.supply': 'power', 'core.lamp': 'power',
+  'core.pushbutton.no': 'switches', 'core.pushbutton.nc': 'switches', [maintainedSwitchId]: 'switches',
+  'core.relay.coil': 'relays', 'core.relay.contact.no': 'relays', 'core.relay.contact.nc': 'relays',
+  [selectorControllerId]: 'selectors', [selectorContactId]: 'selectors',
+  [timerCoilId]: 'timers', [timedContactId]: 'timers', [timedNcContactId]: 'timers',
+};
 const profileNames = { 1: 'Core v1 · 7 parts', 2: 'Expanded v2 · includes maintained switch', 3: 'Expanded v3 · includes A/B selector', 4: 'Expanded v4 · includes fixed on-delay timer', 5: 'Expanded v5 · includes Timed NC contact' } as const;
 const snap = (n: number) => Math.max(-999900, Math.min(999900, Math.round(n / 10) * 10));
 type QuarterTurn = -90 | 90;
@@ -41,12 +52,19 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   }, [pageDimensionsReplacementEpoch, sheet.id, sheet.page.width, sheet.page.height]);
   const actuation = useActuation(client, view);
   const [selection, setSelection] = useState<string[]>([]), [tool, setTool] = useState('select'), [search, setSearch] = useState('');
+  const [familyId, setFamilyId] = useState<FamilyId>('power');
+  const searchInput = useRef<HTMLInputElement>(null), drawingRegion = useRef<HTMLElement>(null);
   const profile = project.modelSet.version, placement = getDefinition(tool, 1, profile);
+  const parts = definitionsFor(profile);
+  const families = (Object.keys(partFamilies) as FamilyId[]).map(id => ({ id, label: partFamilies[id], definitions: parts.filter(d => familyForPart[d.id] === id) }))
+    .filter(family => family.definitions.length > 0);
+  const openFamily = families.find(family => family.id === familyId) ?? families[0];
   const query = search.trim().toLowerCase();
   const collapseSearchBoundaries = (text: string) => text.replace(/[-/\s]+/g, ' ').trim();
   const labelQuery = collapseSearchBoundaries(query);
   const matchesPart = (id: string) => `${titles[id]} ${id}`.toLowerCase().includes(query)
     || (labelQuery !== '' && collapseSearchBoundaries((titles[id] ?? '').toLowerCase()).includes(labelQuery));
+  const matches = query ? parts.filter(d => matchesPart(d.id)) : [];
   const missingSwitch = profile === 1 && query && matchesPart(maintainedSwitchId);
   const missingSelector = profile < 3 && query && (matchesPart(selectorControllerId) || matchesPart(selectorContactId));
   const missingTimer = profile < 4 && query && (matchesPart(timerCoilId) || matchesPart(timedContactId));
@@ -258,6 +276,14 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     y: (routeCandidate.from.y + routeCandidate.to.y) / 2 + (routeCandidate.axis === 'y' && routeWaypoints ? activeRoute.offset : 0),
     horizontal: routeCandidate.axis === 'y',
   } : null;
+  const partButtons = (definitions: typeof parts) => <div className="palette">{definitions.map(d => <button key={d.id} aria-pressed={tool === d.id} onClick={() => {
+    if (fileBusy || view.mode !== 'Editing') return;
+    setTool(d.id); setWireStart(null); setPlacementRotation(0); setPlacementMirror(false);
+    setNotice(`Place ${titles[d.id]}. Pointer or coordinates; Escape cancels.`);
+    // The region is not the canvas keyboard target: a repeating Enter must not place a part.
+    drawingRegion.current?.focus();
+  }}><svg viewBox="-36 -36 72 72" aria-hidden="true"><Glyph instance={{ definition: d }} profile={profile}/></svg><span>{titles[d.id]}</span></button>)}</div>;
+
   return <main className="app-shell" onKeyDown={event => {
     if (fileBusy || view.mode !== 'Editing') return;
     if (event.key === 'Escape' && activeRoute) { event.preventDefault(); cancelRoute(); return; }
@@ -285,8 +311,32 @@ export function App({ client: supplied }: { client?: EditorClient }) {
       <SimulationControls client={client} view={view} busy={fileBusy} actuation={actuation}/>
     </header>
     <div className="workspace authoring" inert={fileBusy}>
-      <aside id="build" className="palette-panel" aria-label="Palette and objects" tabIndex={-1}><fieldset disabled={view.mode !== 'Editing'}><h2>Build</h2><p className="muted">Click a part → place repeatedly</p>
-        <details className="palette-search"><summary>Find a part</summary><label>Search definitions<input value={search} onChange={e => setSearch(e.target.value)}/></label>
+      <aside id="build" className="palette-panel" aria-label="Palette and objects" tabIndex={-1}><fieldset disabled={view.mode !== 'Editing'}>
+        <h2>Build</h2>
+        <div className="palette-search">
+          <label>Find a part<input ref={searchInput} value={search} onChange={e => setSearch(e.target.value)}/></label>
+          <button type="button" disabled={!search} onClick={() => { setSearch(''); searchInput.current?.focus(); }}>Clear search</button>
+        </div>
+        <section className="build-tools" aria-labelledby="build-tools-heading">
+          <h3 id="build-tools-heading">Drawing tools</h3>
+          <button aria-pressed={tool === 'junction'} onClick={() => setTool('junction')}>Junction tool</button><button aria-pressed={tool === 'text'} onClick={() => setTool('text')}>Text tool</button>
+          {tool === 'text' && <label>Annotation text<input value={annotation} onChange={e => setAnnotation(e.target.value)} /></label>}
+        </section>
+        <div className="object-browser">
+          <h3>Objects ({sheet.instances.length} symbols)</h3>
+          <details><summary>Object list</summary>
+            <p className="muted">Checkboxes add to selection. Symbol and device removal are separate.</p>
+            <ul className="objects">{[...sheet.instances, ...sheet.junctions, ...sheet.wires, ...sheet.annotations].map((object, n) => {
+              const i = sheet.instances.find(i => i.id === object.id), label = i ? `${project.devices.find(d => d.id === i.deviceId)?.name ?? 'Unassigned'} · ${titles[i.definition.id]}` : sheet.junctions.includes(object as never) ? `Junction ${sheet.junctions.findIndex(j => j.id === object.id) + 1}` : sheet.wires.includes(object as never) ? `Wire ${sheet.wires.findIndex(w => w.id === object.id) + 1}` : `Text ${n + 1}`;
+              return <li key={object.id}><input type="checkbox" aria-label={`Select ${label}`} checked={selection.includes(object.id)} onChange={() => select(object.id, true)} /><button aria-pressed={selection.includes(object.id)} onClick={() => select(object.id)}>{label}</button></li>;
+            })}</ul>
+          </details>
+          <details><summary>Shared devices</summary><ul className="objects">{project.devices.map(d => <li key={d.id}><button onClick={() => setSelection(sheet.instances.filter(i => i.deviceId === d.id).map(i => i.id))}>Linked symbols for {d.name}</button><button onClick={() => setSelection([d.id])}>Device {d.name}</button></li>)}</ul></details>
+        </div>
+        <section className="part-browser" aria-labelledby="parts-heading">
+          <h3 id="parts-heading">Parts to place</h3>
+          <p className="muted">Choose a part, then place repeatedly.</p>
+          <p className="part-search-status muted" aria-live="polite" aria-atomic="true">{query && !matches.length ? 'No matching parts in this profile.' : ''}</p>
           {(missingSwitch || missingSelector || missingTimer || missingTimedNc) && <p className="muted">
             {missingSwitch && 'The maintained switch is available in v2, v3, v4 and v5. '}
             {missingSelector && 'A/B selector parts are available in v3, v4 and v5. '}
@@ -296,20 +346,18 @@ export function App({ client: supplied }: { client?: EditorClient }) {
             Save or verify a downloaded copy of your current design first. Download is not confirmation.
             For unsaved or unconfirmed work, New asks you to Save, Discard, or Cancel.
           </p>}
-        </details>
-        <div className="palette">{definitionsFor(profile).filter(d => matchesPart(d.id)).map(d => <button key={d.id} aria-pressed={tool === d.id} onClick={() => { setTool(d.id); setWireStart(null); setPlacementRotation(0); setPlacementMirror(false); setNotice(`Place ${titles[d.id]}. Pointer or coordinates; Escape cancels.`); }}><svg viewBox="-36 -36 72 72" aria-hidden="true"><Glyph instance={{ definition: d }} profile={profile}/></svg><span>{titles[d.id]}</span></button>)}</div>
-        <button aria-pressed={tool === 'junction'} onClick={() => setTool('junction')}>Junction tool</button><button aria-pressed={tool === 'text'} onClick={() => setTool('text')}>Text tool</button>
-        {tool === 'text' && <label>Annotation text<input value={annotation} onChange={e => setAnnotation(e.target.value)} /></label>}
-        <section className="object-browser"><h2>Objects ({sheet.instances.length} symbols)</h2><p>Checkboxes add to selection. Symbol and device removal are separate.</p>
-        <ul className="objects">{[...sheet.instances, ...sheet.junctions, ...sheet.wires, ...sheet.annotations].map((object, n) => {
-          const i = sheet.instances.find(i => i.id === object.id), label = i ? `${project.devices.find(d => d.id === i.deviceId)?.name ?? 'Unassigned'} · ${titles[i.definition.id]}` : sheet.junctions.includes(object as never) ? `Junction ${sheet.junctions.findIndex(j => j.id === object.id) + 1}` : sheet.wires.includes(object as never) ? `Wire ${sheet.wires.findIndex(w => w.id === object.id) + 1}` : `Text ${n + 1}`;
-          return <li key={object.id}><input type="checkbox" aria-label={`Select ${label}`} checked={selection.includes(object.id)} onChange={() => select(object.id, true)} /><button aria-pressed={selection.includes(object.id)} onClick={() => select(object.id)}>{label}</button></li>;
-        })}</ul>
-        <details><summary>Shared devices</summary><h2>Devices</h2><ul className="objects">{project.devices.map(d => <li key={d.id}><button onClick={() => setSelection(sheet.instances.filter(i => i.deviceId === d.id).map(i => i.id))}>Linked symbols for {d.name}</button><button onClick={() => setSelection([d.id])}>Device {d.name}</button></li>)}</ul></details></section>
-
+          {query ? partButtons(matches) : families.map(family => {
+            const open = family === openFamily, panelId = `part-family-${family.id}`;
+            return <div key={family.id} className="part-family">
+              <h4><button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setFamilyId(family.id)}>{family.label}</button></h4>
+              <div id={panelId} hidden={!open}>{partButtons(family.definitions)}</div>
+            </div>;
+          })}
+        </section>
       </fieldset></aside>
-      <section id="drawing" className="drawing" aria-label="Drawing workspace" tabIndex={-1}>
+      <section ref={drawingRegion} id="drawing" className="drawing" aria-label="Drawing workspace" tabIndex={-1}>
         <nav className="canvas-tools" aria-label="Drawing tools">
+          <a className="back-to-build" href="#build">Back to Build</a>
           <button aria-pressed={tool === 'select'} onClick={cancel}>Select / Cancel (Escape)</button>
           <button aria-pressed={tool === 'wire'} disabled={view.mode !== 'Editing'} onClick={() => { setTool('wire'); setWireStart(null); setNotice('Wire tool: choose two explicit terminals. Escape cancels.'); }}>Wire (W)</button>
           {view.mode === 'Editing' && placement && <>
