@@ -36,7 +36,8 @@ async function screenPoint(page: Page, point: Point) {
     const x = Math.round(screen.x), y = Math.round(screen.y);
     const drawing = new DOMPoint(x, y).matrixTransform(matrix.inverse());
     const target = document.elementFromPoint(x, y);
-    return { x, y, projectedX: Math.round(drawing.x),
+    return { x, y, projectedX: Math.round(drawing.x), inside: target?.closest('svg[data-canvas]') === element,
+      port: target?.closest('[data-port]')?.getAttribute('data-port') ?? null,
       wire: target instanceof SVGPolylineElement ? target.closest('[data-wire]')?.getAttribute('data-wire') : null };
   }, point);
 }
@@ -123,14 +124,39 @@ test('mouse double-click splits a zoomed detour once; saved halves conduct witho
 
 test('ambiguous and ineligible double-clicks do not edit; numeric Split only remains keyboard accessible', async ({ page }) => {
   const before = await openCircuit(page);
-  for (const point of [{ x: 300, y: 230 }, { x: 365, y: 230 }, { x: 180, y: 230 },
-    { x: 460, y: 200 }, { x: 250, y: 270 }]) {
+  const tool = page.getByRole('region', { name: 'Drawing workspace', exact: true }).locator('.drawing-status > span');
+  const empty = await screenPoint(page, { x: 250, y: 270 });
+  expect(empty).toMatchObject({ inside: true, wire: null, port: null });
+  await expect(tool).toHaveText(/^Tool: select ·/);
+  await page.mouse.dblclick(empty.x, empty.y);
+  await expectUnchanged(page, before);
+  for (const point of [{ x: 300, y: 230 }, { x: 365, y: 230 }, { x: 180, y: 230 }]) {
     await doubleAt(page, point);
     await expectUnchanged(page, before);
   }
-  await button(page, 'Wire (W)').click();
-  await doubleAt(page, { x: 253, y: 230 });
+
+  // An endpoint can arm ordinary wiring, but must not split that wire or the next clear leg.
+  const endpoint = await screenPoint(page, { x: 460, y: 200 });
+  expect(endpoint.port).toBe('switch/p1');
+  await page.mouse.dblclick(endpoint.x, endpoint.y);
   await expectUnchanged(page, before);
+  await expect(tool).toHaveText(/^Tool: wire ·/);
+  const pendingStart = canvas(page).locator('polyline[stroke-dasharray="5 3"]');
+  await expect(pendingStart).toHaveCount(1);
+  const clear = await screenPoint(page, { x: 253, y: 230 });
+  expect(clear.wire).toBe(horizontalRouteWire);
+  await page.mouse.dblclick(clear.x, clear.y);
+  await expectUnchanged(page, before);
+  await expect(tool).toHaveText(/^Tool: select ·/);
+  await expect(pendingStart).toHaveCount(0);
+
+  // Choosing W is distinct from having a terminal already selected as a start.
+  await button(page, 'Wire (W)').click();
+  await expect(tool).toHaveText(/^Tool: wire ·/);
+  await expect(pendingStart).toHaveCount(0);
+  await page.mouse.dblclick(clear.x, clear.y);
+  await expectUnchanged(page, before);
+  await expect(tool).toHaveText(/^Tool: select ·/);
 
   // Target a clear leg with a route preview open; no edit even though both clicks hit.
   const cross = await screenPoint(page, { x: 300, y: 180 });

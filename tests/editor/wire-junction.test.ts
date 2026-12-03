@@ -20,7 +20,8 @@ it('targets only one strict saved leg, without grid snapping or choosing by wire
     expect(wireJunctionHit(design, { x: 253.3, y: 230.9 })).toEqual({ wireId: wire.id, segment: 1, point });
   }
   expect(wireJunctionHit(before, { x: 180.4, y: 218.7 })).toEqual({ wireId: wire.id, segment: 0, point: { x: 180, y: 219 } });
-  for (const at of [{ x: 250, y: 232 }, { x: 300, y: 230 }, { x: 298.49, y: 230 },
+  expect(wireJunctionHit(before, { x: 298.49, y: 230 })).toEqual({ wireId: wire.id, segment: 1, point: { x: 298, y: 230 } });
+  for (const at of [{ x: 250, y: 232 }, { x: 300, y: 230 },
     { x: 180, y: 230 }, { x: 365, y: 230 }, { x: 410, y: 230 }, { x: 460, y: 200 }]) {
     expect(wireJunctionHit(before, at), JSON.stringify(at)).toBeUndefined();
   }
@@ -34,6 +35,13 @@ it('targets only one strict saved leg, without grid snapping or choosing by wire
   ] });
   expect(wireJunctionHit(overlapping, point)).toBeUndefined();
   expect(wireJunctionHit(doubledBack, point)).toBeUndefined();
+  const parallel = replaceFixtureWire(before, { ...crossing,
+    from: { kind: 'dangling', position: { x: 210, y: 231 } },
+    to: { kind: 'dangling', position: { x: 280, y: 231 } },
+  });
+  const raw = { x: 253, y: 229 }; // Raw hits only y=230; projection onto y=230 is within both strokes.
+  expect(wireJunctionHit(before, raw)?.point).toEqual(point);
+  expect(wireJunctionHit(parallel, raw)).toBeUndefined();
 });
 
 it('applies one split, keeps both halves on the original net, and fences a duplicate before Undo', async () => {
