@@ -4,6 +4,21 @@ An independently developed, browser-based editor and deterministic simulator for
 
 This project is not CADe_SIMU, is not a compatible replacement, and does not import `.CAD` files. It is an educational tool, not a substitute for qualified electrical engineering or safety review.
 
+## Try a bundled lesson in your browser
+
+Open the [public preview](https://circuits.xuaps.com/). If a simulation is running, choose **Stop simulation** first. Loading a lesson replaces the drawing in this tab. To keep your work, finish **Save** or use **Download copy**, then check that the saved or downloaded file reopens. Only applied edits are included.
+
+When ready, open **More files** and pick a lesson. If prompted, type **Discard** only if you have nothing to keep or have verified your copy; otherwise choose **Cancel**. Once the lesson opens, select **Run**.
+
+| Lesson | What to look for |
+| --- | --- |
+| **Load example** | Hold and release the circuit's Start button. The relay and lamp stay on until you press the circuit's Stop button. |
+| **Load pushbutton comparison** | Hold and release each button. The normally open branch lights while held; the normally closed branch goes dark while held. |
+| **Load relay interlock lesson** | Turn RequestA on, then RequestB. B's lamp stays dark while A is active; turn A off to see B take over. |
+| **Load timed changeover lesson** | Turn TimerEnable on. After 1,000 ms of uninterrupted virtual time, the normally closed branch's lamp goes dark and the normally open branch's lamp lights. |
+
+These lessons use an ideal 24 V DC model. They do not demonstrate hardware timing or safety.
+
 ## Current scope
 
 - One-sheet circuit projects in the project's own JSON format

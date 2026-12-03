@@ -48,7 +48,9 @@ details[open] > summary { margin-bottom: 12px; }
 .file-menu-content, .file-feedback > div, .runtime-menu > button { position: absolute; top: 44px; right: 0; z-index: 10; background: white; padding: 14px; width: 285px; border: 1px solid #a6b5bf; border-radius: 5px; box-shadow: 0 6px 20px #23344720; }
 .file-menu-content { display: grid; gap: 8px; }
 .file-feedback > div { top: 68px; }
-.file-feedback p { font-size: 12px; }
+.file-feedback p, .file-source-revision { font-size: 12px; }
+.file-source-revision { display: block; }
+.file-source-revision input { font-family: monospace; }
 .file-panel [role=alert] { flex-basis: 100%; background: #fff4e9; padding: 12px; }
 .mode-controls { display: flex; align-items: center; gap: 12px; }
 .mode-controls nav { display: flex; gap: 7px; align-items: center; }

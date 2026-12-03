@@ -6,6 +6,7 @@ import { connect, type Socket } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import { expect, test, type Browser, type BrowserContext, type Page, type Response } from '@playwright/test';
 import { graph, inspectProject, moreFiles } from '../browser/helpers/authoring';
+import { expectSourceRevision } from '../browser/helpers/source-revision';
 import { discardThroughGuard } from './discard-guard';
 
 const canonicalURL = 'https://circuits.xuaps.com/';
@@ -18,7 +19,7 @@ const timeout = 5_000;
 type Entry = { path: string; bytes: number; sha256: string };
 type Artifact = { index: Entry; workerURL: string; expectedDesign: unknown };
 type Stage = 'config' | 'artifact' | 'browser-root' | 'startup' | 'controlled-reload'
-  | 'load-example' | 'run-selfhold' | 'stop' | 'download' | 'reopen' | 'browser-errors';
+  | 'source-revision' | 'load-example' | 'run-selfhold' | 'stop' | 'download' | 'reopen' | 'browser-errors';
 type Reason = 'target' | 'identity-input' | 'manifest-response' | 'manifest-digest'
   | 'manifest-source' | 'manifest-entries' | 'asset-response' | 'asset-digest'
   | 'document-response' | 'document-digest' | 'origin-boundary' | 'controller' | 'fixture-design'
@@ -229,6 +230,17 @@ async function runJourney(page: Page, base: string, { index, workerURL, expected
     await verifyDocument(() => page.reload({ waitUntil: 'commit' }), base, index, denied);
     check(await hasController(), 'controller');
     await expect(heading).toBeVisible();
+  });
+
+  await stage('source-revision', async () => {
+    check(source, 'identity-input');
+    const status = page.locator('details.file-feedback');
+    const summary = status.locator('summary');
+    await expect(status).not.toHaveAttribute('open', /.*/);
+    await summary.click();
+    await expectSourceRevision(status, source);
+    await summary.click();
+    console.log(`hosted-smoke rendered source commit=${source}`);
   });
 
   const newDesign = page.getByRole('button', { name: 'New', exact: true });

@@ -42,7 +42,7 @@ scope.onmessage = ({ data }: MessageEvent<Request>) => {
 };
 setInterval(() => {
   if (!session) return;
-  if (session.view().mode === 'Running') session.drive(Math.min(86400000, virtual + Math.floor(performance.now() - anchor)), 1);
+  if (session.currentMode() === 'Running') session.drive(Math.min(86400000, virtual + Math.floor(performance.now() - anchor)), 1);
   // Bounded tail + clock coalescing. Paused heartbeat also detects crashed/hung transports.
   if (performance.now() - lastPost >= 100) publish();
 }, 25);

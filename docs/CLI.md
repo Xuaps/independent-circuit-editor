@@ -19,6 +19,8 @@ node dist/cli/index.js verify examples/p0/selfhold.circuit.json \
   --scenario examples/p0/start-stop.scenario.json
 ```
 
+When scripting `verify`, keep stdout and stderr separate. Parse the final JSON response envelope from stdout, if present, and use the process exit status together with the envelope's diagnostics and any reported verification outcome. Normal scenario progress may appear on stderr; its presence or absence does not indicate success or failure. Abnormal termination may leave no complete envelope.
+
 The CLI reads and writes the project's own JSON format. It does not support proprietary `.CAD` files. Machine-readable commands emit JSON responses and use process exit codes to distinguish success, validation failures, and operational errors.
 
 The CLI and browser use the same contracts and deterministic simulation core, but a successful CLI result is not an electrical-safety certification.
