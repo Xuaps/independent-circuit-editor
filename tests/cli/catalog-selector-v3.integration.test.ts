@@ -4,6 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { serializeProject } from '../../src/core/persistence';
 import { createSession } from '../../src/core/session';
 import {
   blankV2, controllerDefinition, gesture, known, observerDefinition, part, selectorObservations, selectorProfile,
@@ -258,7 +259,7 @@ it('an explicitly linked observer follows a different valid owner by stable ID, 
   ].map(([time, ...values]) => [time, ...values.map(value => ({ quality: 'known', value }))]));
 });
 
-it('isolates v3 project, operation and scenario targets, preserving exact old secondary-input failure bytes', () => {
+function putSelectorIsolationInputs() {
   const legacy = JSON.parse(readFileSync('examples/p0/selfhold.circuit.json', 'utf8'));
   const legacyScenario = JSON.parse(readFileSync('examples/p0/start-stop.scenario.json', 'utf8'));
   const expanded = { ...legacy, ...selectorProfile };
@@ -266,13 +267,22 @@ it('isolates v3 project, operation and scenario targets, preserving exact old se
   const sharedScenario = { ...legacyScenario, formatVersion: 3, target: { ...legacyScenario.target, modelSet: selectorProfile.modelSet } };
   put('v3', expanded); put('rename', sharedRename); put('scenario', sharedScenario);
   for (const version of [1, 2]) put(`v${version}`, { ...legacy, formatVersion: version, modelSet: { id: 'core.dc', version } });
+  const expectedRenamed = { ...expanded, revision: expanded.revision + 1,
+    devices: expanded.devices.map((d: { id: string }) => d.id === 'device_relay' ? { ...d, name: 'RenamedRelay' } : d) };
+  return { expanded, sharedRename, sharedScenario, expectedRenamed };
+}
+
+function renamedSentinelBytes(expectedRenamed: unknown) {
+  const encoded = serializeProject(expectedRenamed);
+  if (!encoded.ok) throw new Error(`Invalid renamed sentinel: ${JSON.stringify(encoded.diagnostics)}`);
+  return Buffer.from(encoded.value, 'utf8');
+}
+
+it('preserves exact old secondary-input failure bytes while the same inputs work in v3', () => {
+  const { expanded, expectedRenamed } = putSelectorIsolationInputs();
   const unsupported = (version: number, command: string, kind: 'operations' | 'scenario') => JSON.stringify({
     apiVersion: version, command, ok: false, exitCode: 2, diagnostics: [unsupportedShape(kind)], result: null,
   }) + '\n';
-  function rejected(args: string[], version: 1 | 3, exit: number, diagnostic: ReturnType<typeof errorDiagnostic>) {
-    const { result, diagnostics } = cli(args, version, exit);
-    expect({ result, diagnostics }, args.join(' ')).toEqual({ result: null, diagnostics: [diagnostic] });
-  }
   const originals = inventory();
   for (const version of [1, 2]) {
     expect(cli(apply(`v${version}`, 'rename', 'must-not-exist'), version, 2).stdout).toBe(unsupported(version, 'edit.apply', 'operations'));
@@ -283,9 +293,23 @@ it('isolates v3 project, operation and scenario targets, preserving exact old se
   expect(inventory()).toEqual(originals);
   expect(cli(['inspect', 'v3'], 3).result.project).toEqual(expanded);
   cli(apply('v3', 'rename', 'renamed'), 3); // Prove the same shared batch and scenario were valid.
-  expect(JSON.parse(read('renamed').toString())).toEqual({ ...expanded, revision: expanded.revision + 1,
-    devices: expanded.devices.map((d: { id: string }) => d.id === 'device_relay' ? { ...d, name: 'RenamedRelay' } : d) });
+  const published = read('renamed');
+  expect(JSON.parse(published.toString())).toEqual(expectedRenamed);
+  expect(published).toEqual(renamedSentinelBytes(expectedRenamed));
   expect(cli(run('verify', 'v3', 'scenario'), 3).result.verificationOutcome).toBe('passed');
+  expect(inventory().filter(([file]) => file !== 'renamed')).toEqual(originals);
+  expect(read('renamed')).toEqual(published);
+});
+
+it('rejects incompatible old and wrong targets on v3 without changing files', () => {
+  const { expanded, sharedRename, sharedScenario, expectedRenamed } = putSelectorIsolationInputs();
+  // Rematerialize the same unrelated-output bytes in this case's own directory.
+  // The preceding case checks these bytes against the genuine CLI output; this is not that output file.
+  writeFileSync(join(dir, 'renamed'), renamedSentinelBytes(expectedRenamed));
+  function rejected(args: string[], version: 1 | 3, exit: number, diagnostic: ReturnType<typeof errorDiagnostic>) {
+    const { result, diagnostics } = cli(args, version, exit);
+    expect({ result, diagnostics }, args.join(' ')).toEqual({ result: null, diagnostics: [diagnostic] });
+  }
   const { modelSet: _modelSet, ...withoutModelSet } = sharedRename.target;
   for (const version of [1, 2]) {
     const modelSet = { id: 'core.dc', version };
