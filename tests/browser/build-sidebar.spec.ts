@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { browseParts, build, graph, open, partBrowser, partTile, place, reveal, revealObjects } from './helpers/authoring';
 
 const families = [
@@ -13,6 +13,26 @@ const search = (page: Page) => build(page).getByLabel('Find a part', { exact: tr
 const tiles = (page: Page) => partBrowser(page).locator('.palette').getByRole('button');
 const toolState = (page: Page) => drawing(page).locator('.drawing-status > span');
 const history = (page: Page, name: string) => page.getByRole('navigation', { name: 'History', exact: true }).getByRole('button', { name, exact: true });
+
+async function expectVisibleKeyboardFocus(target: Locator) {
+  await expect(target).toBeFocused();
+  // Check the configured focus indicator and obstruction at the control's edges,
+  // not just focus ownership or intersection with the viewport.
+  await expect.poll(() => target.evaluate(el => {
+    const { left, top, right, bottom } = el.getBoundingClientRect();
+    const { outlineStyle, outlineWidth, outlineOffset, outlineColor } = getComputedStyle(el);
+    const { clientWidth, clientHeight } = document.documentElement;
+    const width = parseFloat(outlineWidth), outset = Math.max(0, width + parseFloat(outlineOffset));
+    const x = (left + right) / 2, y = (top + bottom) / 2;
+    const points = [[x, top + 2], [x, bottom - 2], [left + 2, y], [right - 2, y]] as const;
+    return {
+      indicator: el.matches(':focus-visible') && outlineStyle === 'solid' && width > 0
+        && outlineColor !== 'transparent' && outlineColor !== 'rgba(0, 0, 0, 0)',
+      fits: left - outset >= 0 && top - outset >= 0 && right + outset <= clientWidth && bottom + outset <= clientHeight,
+      unobscured: points.every(([px, py]) => el.contains(document.elementFromPoint(px, py))),
+    };
+  })).toEqual({ indicator: true, fits: true, unobscured: true });
+}
 
 test('keyboard pickup focuses Drawing, not canvas; held Enter is not a placement', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -181,21 +201,20 @@ test('390px pickup and Back to Build move focus; objects, devices and tools stay
   await expect(result).toHaveAttribute('aria-pressed', 'false');
   // Use native sequential focus through the open, populated list; the exact stop count is not a contract.
   for (let n = 0; n < 20 && !await result.evaluate(el => el === document.activeElement); n++) await page.keyboard.press('Tab');
-  await expect(result).toBeFocused();
-  await expect(result).toBeInViewport({ ratio: 1 });
+  await expectVisibleKeyboardFocus(result);
   await page.keyboard.press('Enter');
   await expect(result).toHaveAttribute('aria-pressed', 'true');
   await expect(drawing(page)).toBeFocused();
   await expect(drawing(page)).toBeInViewport();
   await page.keyboard.press('Tab');
-  await expect(back).toBeFocused();
-  await expect(back).toBeInViewport({ ratio: 1 });
+  await expectVisibleKeyboardFocus(back);
   await page.keyboard.press('Enter');
   await expect(build(page)).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(input).toBeFocused();
-  await expect(input).toBeInViewport({ ratio: 1 });
+  await expectVisibleKeyboardFocus(input);
   await expect(input).toHaveValue('dc source');
+  await expect(list).toHaveAttribute('open', '');
+  await expect(selected).toBeVisible();
   await expect(selected).toBeChecked();
   await expect(history(page, 'Undo (1)')).toBeEnabled();
   await expect(history(page, 'Redo (0)')).toBeDisabled();

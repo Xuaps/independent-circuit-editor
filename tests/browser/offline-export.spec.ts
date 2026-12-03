@@ -161,11 +161,15 @@ test('the built Build sidebar keeps Object list closed through a 7 → 0 → 7 d
     page.getByRole('button', { name: 'Run', exact: true }).click(),
   ]);
   const relay = page.locator('[data-observable="device_relay/energized"]');
+  const pressed = page.locator('[data-observable="device_start/pressed"]');
   await expect(relay).toContainText(/energized: false$/);
   await page.locator('[data-actuator="instance_start"]').focus();
   await page.keyboard.down(' ');
-  try { await expect(relay).toContainText(/energized: true$/); }
-  finally { await page.keyboard.up(' '); }
+  try {
+    await expect(pressed).toContainText(/pressed: true$/);
+    await expect(relay).toContainText(/energized: true$/);
+  } finally { await page.keyboard.up(' '); }
+  await expect(pressed).toContainText(/pressed: false$/);
   await expect(relay).toContainText(/energized: true$/);
   await page.getByRole('button', { name: 'Stop simulation', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Simulation — Editing', exact: true })).toBeVisible();
