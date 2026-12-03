@@ -12,7 +12,7 @@ import { Glyph } from './editor/glyph';
 import { FilePanel } from './files/panel';
 import { DesignScene, presentationText } from './export/design';
 import { useCallback, useLayoutEffect, useMemo } from 'react';
-import { planWireRoute, straightWireRoute } from '../core/editor/planners';
+import { detouredWireRoute, planWireRoute, straightWireRoute } from '../core/editor/planners';
 import { wireRouteBasis } from './editor/application';
 import './styles/editor.css';
 
@@ -66,11 +66,14 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   const routeDrag = useRef<{ pointerId: number; start: number; offset: number } | null>(null);
   const routeEdit = useRef<HTMLButtonElement>(null), routeMove = useRef<HTMLButtonElement>(null), wireHeading = useRef<HTMLHeadingElement>(null);
   const routeControls = useRef<HTMLElement>(null);
+  const pendingDetourRemovals = useRef(new Set<Extract<Intent, { kind: 'wire-straighten' }>>());
   const singleWireForRoute = client[wireRouteBasis] && view.mode === 'Editing' && !fileBusy && selection.length === 1 ? selectedWire : undefined;
   const routeCandidate = singleWireForRoute ? straightWireRoute(project, singleWireForRoute.id) : undefined;
-  // Keep same-wire controls mounted until layout cleanup can check whether they still own focus.
-  const routePanel = routeCandidate && routeDraft?.wireId === routeCandidate.wire.id ? routeDraft : null;
-  const activeRoute = tool === 'select' && routePanel?.design === project ? routePanel : null;
+  const detourCandidate = singleWireForRoute ? detouredWireRoute(project, singleWireForRoute.id) : undefined;
+  const routeControlCandidate = routeCandidate ?? detourCandidate;
+  // Keep same-wire controls mounted until layout cleanup can check focus, even if Undo restores a detour.
+  const routePanel = routeControlCandidate && routeDraft?.wireId === routeControlCandidate.wire.id ? routeDraft : null;
+  const activeRoute = routeCandidate && tool === 'select' && routePanel?.design === project ? routePanel : null;
   const routePlan = useMemo(() => routePanel?.offset ? planWireRoute(routePanel.design, routePanel.wireId, routePanel.offset) : null, [routePanel]);
   const routeOp = routePlan?.ok ? routePlan.value.operations[0] : undefined;
   const routeWaypoints = routeOp?.op === 'wire.replace' ? routeOp.waypoints : undefined;
@@ -146,6 +149,25 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     if (!basis || basis.design !== project) return;
     setTool('select'); setWireStart(null); setStaleRoute(null);
     setRouteDraft({ ...basis, wireId: routeCandidate.wire.id, offset: 0 });
+  }
+  async function removeDetour() {
+    if (!detourCandidate || client.getSnapshot().mode !== 'Editing') return;
+    const basis = client[wireRouteBasis]?.();
+    if (!basis || basis.design !== project) return;
+    const wireId = detourCandidate.wire.id;
+    const pending = pendingDetourRemovals.current;
+    for (const request of pending) {
+      if (request.wireId === wireId && request.design === basis.design && request.routeToken === basis.routeToken) return;
+    }
+    const request = { kind: 'wire-straighten' as const, wireId, ...basis };
+    pending.add(request);
+    try {
+      const result = await client.dispatch(request);
+      setIssues(result.diagnostics);
+      setNotice(result.ok ? 'Detour removed. Endpoints unchanged. Undo restores the detour.' : 'No detour was removed. Design and history preserved.');
+    } finally {
+      pending.delete(request);
+    }
   }
   function cancelRoute() {
     discardRoute(); routeEdit.current?.focus(); setNotice('Route preview discarded. No route change was applied.');
@@ -373,16 +395,22 @@ export function App({ client: supplied }: { client?: EditorClient }) {
         </form>
         <details><summary>Terminal / junction actions</summary>{endpoints.map(e => <button key={e.value} className="terminal" aria-pressed={!!wireStart && keyOf(wireStart) === e.value} onClick={() => terminal(e.endpoint)}>{e.label}{e.endpoint.kind === 'port' ? ` · ${connected(e.endpoint.instanceId, e.endpoint.portId)} wires` : ' · explicit node'}</button>)}<button disabled={!wireStart} onClick={() => void place(position)}>Finish dangling at cursor</button></details>
         {selectedWire && <section><h3 ref={wireHeading} tabIndex={-1}>Wire {sheet.wires.findIndex(w => w.id === selectedWire.id) + 1}</h3><code>{selectedWire.id}</code><p>From {keyOf(selectedWire.from)} → To {keyOf(selectedWire.to)}</p>
-          {routeCandidate && <button ref={routeEdit} aria-expanded={!!activeRoute} onClick={beginRoute}>Edit route</button>}
-          {singleWireForRoute && !routeCandidate && <p>{singleWireForRoute.waypoints.length ? 'This route already has a waypoint. Edit route is only available for wires with no waypoints.' : 'Edit route needs a straight span between two distinct, resolved ends: ports, junctions, or dangling ends with coordinates.'}</p>}
+          {/* Rename the same native control for a same-wire route change instead of restoring focus. */}
+          {routeControlCandidate && <button key={selectedWire.id} type="button" ref={routeEdit}
+            aria-expanded={routeCandidate ? !!activeRoute : undefined}
+            onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}
+            onClick={detourCandidate ? () => void removeDetour() : beginRoute}>
+            {detourCandidate ? 'Remove detour' : 'Edit route'}
+          </button>}
+          {singleWireForRoute && !routeControlCandidate && <p>{singleWireForRoute.waypoints.length ? 'This route already has a waypoint. Edit route is only available for wires with no waypoints.' : 'Edit route needs a straight span between two distinct, resolved ends: ports, junctions, or dangling ends with coordinates.'}</p>}
           {routeCandidate && !activeRoute && staleRoute?.design === project && staleRoute.wireId === selectedWire.id && <p role="status">Route preview discarded because the design changed. Edit route to start a new preview.</p>}
-          {routePanel && routeCandidate && <section ref={routeControls} aria-labelledby="wire-route-title">
+          {routePanel && routeControlCandidate && <section ref={routeControls} aria-labelledby="wire-route-title">
             <h4 id="wire-route-title">Wire {sheet.wires.findIndex(w => w.id === selectedWire.id) + 1} · route preview</h4>
             <p>Moves the route only. Both endpoints stay where they are. Crossings don’t connect.</p>
             <p>Route preview — not saved</p>
-            <button ref={routeMove} autoFocus onClick={() => moveRouteBy(-wireRouteGrid)}>Move preview {routeCandidate.axis === 'y' ? 'up' : 'left'}</button>
-            <button onClick={() => moveRouteBy(wireRouteGrid)}>Move preview {routeCandidate.axis === 'y' ? 'down' : 'right'}</button>
-            <p id="wire-route-offset" role="status">{routeWaypoints ? `Offset: ${routePanel.offset} drawing units (${routeCandidate.axis.toUpperCase()})` : routePanel.offset ? 'This offset cannot be applied. Move the preview back or cancel.' : 'No offset yet.'}
+            <button ref={routeMove} autoFocus onClick={() => moveRouteBy(-wireRouteGrid)}>Move preview {routeControlCandidate.axis === 'y' ? 'up' : 'left'}</button>
+            <button onClick={() => moveRouteBy(wireRouteGrid)}>Move preview {routeControlCandidate.axis === 'y' ? 'down' : 'right'}</button>
+            <p id="wire-route-offset" role="status">{routeWaypoints ? `Offset: ${routePanel.offset} drawing units (${routeControlCandidate.axis.toUpperCase()})` : routePanel.offset ? 'This offset cannot be applied. Move the preview back or cancel.' : 'No offset yet.'}
               {routeOutsideView && <><br/><span>Part of the preview is outside the drawing view. Use Fit circuit to see it.</span></>}
             </p>
             <button onClick={() => void applyRoute()} disabled={!routeWaypoints} aria-describedby="wire-route-offset">Apply route</button>

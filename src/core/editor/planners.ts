@@ -59,24 +59,50 @@ export function planCopy(project: Project, selection: readonly string[], options
   }
   return finish(project, ops);
 }
-export function straightWireRoute(project: Project, wireId: string) {
+function alignedWireSpan(project: Project, wireId: string) {
   const sheet = project.sheets[0], wire = sheet?.wires.find(w => w.id === wireId);
-  if (!sheet || !wire || wire.waypoints.length !== 0) return undefined;
+  if (!sheet || !wire) return undefined;
   const from = endpointPosition(sheet, wire.from, project.modelSet.version);
   const to = endpointPosition(sheet, wire.to, project.modelSet.version);
   if (!from || !to || !boundedPoint(from) || !boundedPoint(to) || !orthogonalSegment(from, to)) return undefined;
   return { wire, from, to, axis: from.y === to.y ? 'y' as const : 'x' as const };
+}
+function validRouteOffset(offset: number): boolean {
+  return Number.isSafeInteger(offset) && offset !== 0 && Math.abs(offset) <= COORDINATE_LIMIT;
+}
+export function straightWireRoute(project: Project, wireId: string) {
+  const span = alignedWireSpan(project, wireId);
+  return span?.wire.waypoints.length === 0 ? span : undefined;
 }
 
 /** Offset the straight span without changing either of its ordered endpoints. */
 export function planWireRoute(project: Project, wireId: string, offset: number): Result<Operations> {
   const straight = straightWireRoute(project, wireId);
   if (!straight) return fail('INVALID_STRAIGHT_WIRE');
-  if (!Number.isSafeInteger(offset) || offset === 0 || Math.abs(offset) > COORDINATE_LIMIT) return fail('INVALID_ROUTE_OFFSET');
+  if (!validRouteOffset(offset)) return fail('INVALID_ROUTE_OFFSET');
   const { wire, from, to, axis } = straight;
   const waypoints = [from, to].map(point => ({ ...point, [axis]: point[axis] + offset }));
   if (!waypoints.every(boundedPoint)) return fail('COORDINATE_BOUNDS');
   return finish(project, [{ op: 'wire.replace', wireId: wire.id, from: wire.from, to: wire.to, waypoints }]);
+}
+
+/** Recognize the exact ordered geometry of planWireRoute, regardless of how it was created. */
+export function detouredWireRoute(project: Project, wireId: string) {
+  const span = alignedWireSpan(project, wireId);
+  if (!span || span.wire.waypoints.length !== 2) return undefined;
+  const { from, to, axis, wire } = span;
+  const [first, second] = wire.waypoints;
+  if (!first || !second || !boundedPoint(first) || !boundedPoint(second)) return undefined;
+  const along = axis === 'y' ? 'x' : 'y', offset = first[axis] - from[axis];
+  return validRouteOffset(offset) && first[along] === from[along] && second[along] === to[along] &&
+    second[axis] - to[axis] === offset ? span : undefined;
+}
+
+export function planWireStraighten(project: Project, wireId: string): Result<Operations> {
+  const detour = detouredWireRoute(project, wireId);
+  if (!detour) return fail('INVALID_WIRE_DETOUR');
+  const { wire } = detour;
+  return finish(project, [{ op: 'wire.replace', wireId: wire.id, from: wire.from, to: wire.to, waypoints: [] }]);
 }
 
 /** Split only at an explicit interior point on the chosen wire; unrelated crossings are untouched. */

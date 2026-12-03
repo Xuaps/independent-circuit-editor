@@ -4,12 +4,11 @@ import { createSession } from '../../core/session';
 import { createProject, runReadiness } from '../../core/domain/project';
 import { defaultDevice, getDefinition } from '../../core/catalog';
 import { operationsFor } from '../../core/commands';
-import { planCopy, planDelete, planDetach, planJoin, planSplit, planTransforms } from '../../core/editor/planners';
+import { detouredWireRoute, planCopy, planDelete, planDetach, planJoin, planSplit, planTransforms, planWireRoute, planWireStraighten, straightWireRoute } from '../../core/editor/planners';
 import { planRelocateJunctions } from '../../core/editor/relocation';
 import { endpointPosition } from '../../core/domain/geometry';
 import { serializeProject } from '../../core/persistence';
 import { diagnostic, freeze, type Endpoint, type Instance, type Operation, type Point, type Project, type Result, type Transform } from '../../core/domain/types';
-import { planWireRoute, straightWireRoute } from '../../core/editor/planners';
 
 type WireRouteBasis = Readonly<{ design: Project; routeToken: symbol }>;
 export const wireRouteBasis = Symbol('wireRouteBasis');
@@ -22,6 +21,7 @@ export type Intent =
  | { kind: 'delete'; ids: readonly string[]; policy: 'detach' | 'remove-wires' }
  | { kind: 'wire'; from: Endpoint; to: Endpoint }
  | ({ kind: 'wire-route'; wireId: string; offset: number } & WireRouteBasis)
+ | ({ kind: 'wire-straighten'; wireId: string } & WireRouteBasis)
  | { kind: 'split'; wireId: string; point: Point; from?: Endpoint }
  | { kind: 'join'; wireId: string; side: 'from' | 'to'; endpoint: Endpoint }
  | { kind: 'detach'; wireId: string; side: 'from' | 'to' }
@@ -70,10 +70,11 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
     const used = new Set([...project.devices.map(d => d.name.toLowerCase()), ...extra.map(n => n.toLowerCase())]);
     let n = 1; while (used.has(`${prefix}${n}`.toLowerCase())) n++; return `${prefix}${n}`;
   }
+  function sameRoutePoint(a: Point, b: Point): boolean { return a.x === b.x && a.y === b.y; }
   function sameRouteEndpoint(a: Endpoint, b: Endpoint): boolean {
     if (a.kind === 'port') return b.kind === 'port' && a.instanceId === b.instanceId && a.portId === b.portId;
     if (a.kind === 'junction') return b.kind === 'junction' && a.junctionId === b.junctionId;
-    return b.kind === 'dangling' && a.position.x === b.position.x && a.position.y === b.position.y;
+    return b.kind === 'dangling' && sameRoutePoint(a.position, b.position);
   }
   function execute(intent: Intent): EditReceipt {
     const p = session.design(), s = p.sheets[0]!;
@@ -109,20 +110,25 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
         if (!a || !b) { result = fail('MISSING_ENDPOINT'); break; }
         const wireId = id(); result = apply([{ op: 'wire.add', sheetId: s.id, wire: { id: wireId, from: intent.from, to: intent.to, waypoints: a.x === b.x || a.y === b.y ? [] : [{ x: b.x, y: a.y }] } }]); selection = [wireId]; break;
       }
-      case 'wire-route': {
+      case 'wire-route':
+      case 'wire-straighten': {
         if (locked || fileBusy) { result = fail(locked ? 'EDIT_LOCKED' : 'FILE_BUSY'); break; }
-        const { design, routeToken, wireId, offset } = intent;
+        const { design, routeToken, wireId } = intent;
         if (routeToken !== wireRouteToken || design !== cached.design || design.projectId !== p.projectId || design.revision !== p.revision ||
             design.formatVersion !== p.formatVersion || design.modelSet.id !== p.modelSet.id || design.modelSet.version !== p.modelSet.version) {
           result = fail('STALE_WIRE_ROUTE'); break;
         }
-        const captured = straightWireRoute(design, wireId), current = straightWireRoute(p, wireId);
+        const route = intent.kind === 'wire-route' ? straightWireRoute : detouredWireRoute;
+        const captured = route(design, wireId), current = route(p, wireId);
         if (!captured || !current || !(['from', 'to'] as const).every(side =>
-          sameRouteEndpoint(captured.wire[side], current.wire[side]) &&
-          captured[side].x === current[side].x && captured[side].y === current[side].y)) {
+          sameRouteEndpoint(captured.wire[side], current.wire[side]) && sameRoutePoint(captured[side], current[side])) ||
+          !captured.wire.waypoints.every((point, index) => {
+            const other = current.wire.waypoints[index];
+            return other !== undefined && sameRoutePoint(point, other);
+          })) {
           result = fail('STALE_WIRE_ROUTE'); break;
         }
-        result = planned(planWireRoute(p, wireId, offset)); break;
+        result = planned(intent.kind === 'wire-route' ? planWireRoute(p, wireId, intent.offset) : planWireStraighten(p, wireId)); break;
       }
       case 'split': {
         const junctionId = id(), tailId = id(), split = planSplit(p, intent.wireId, intent.point, junctionId, tailId);
