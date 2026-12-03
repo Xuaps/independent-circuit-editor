@@ -1,7 +1,9 @@
 import { expect, test, type Dialog, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { revealObjects, inspectProject, place } from './helpers/authoring';
-import { editorUpdateBuilds, expectBuildCache, openEditorBuild, withEditorUpdateServer } from './helpers/editor-update-builds';
+import { inspectProject, place, revealObjects } from './helpers/authoring';
+import { editorUpdateBuilds, expectBuildCache, openEditorBuild, scratchSourceRevision, withEditorUpdateServer } from './helpers/editor-update-builds';
+import { expectSourceRevision, expectSourceRevisionFits } from './helpers/source-revision';
 
 const editorReady = (page: Page) => page.getByText('Editor update ready', { exact: true });
 const statusDetails = (page: Page) => page.locator('.file-feedback');
@@ -107,6 +109,15 @@ async function closeEditor(page: Page) {
 // Build A once; separate contexts/origins keep each lifecycle independent even on RED.
 test('Files editor-update awareness follows actual production workers and preserves a verified draft', async ({ browser }, info) => {
   test.setTimeout(95_000);
+  // Verify builds B once from its actual checkout. Do not use the build env or
+  // manifest as the expected value. Ordinary local builds are unstamped.
+  const expectedB = process.env.GITHUB_ACTIONS === 'true'
+    ? execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trimEnd()
+    : undefined;
+  if (expectedB !== undefined) {
+    expect(expectedB).toMatch(/^[a-f0-9]{40}$/);
+    expect(expectedB).not.toBe(scratchSourceRevision);
+  }
   const builds = await editorUpdateBuilds();
   const { a, b } = builds;
 
@@ -176,6 +187,20 @@ test('Files editor-update awareness follows actual production workers and preser
         await inspectProject(other);
         const otherBytes = await projectBytes(other);
         const bytes = await makeDraft(page);
+        const status = statusDetails(page), summary = status.locator('summary');
+        await expect(status).not.toHaveAttribute('open', '');
+        await summary.focus();
+        await summary.press('Enter');
+        await expect(summary).toBeFocused();
+        const { link, full } = await expectSourceRevision(status, scratchSourceRevision);
+        await expectSourceRevisionFits(page, status, full);
+        await link.focus();
+        await link.press('Tab');
+        await expect(full).toBeFocused();
+        await full.selectText();
+        expect(await full.evaluate((field: HTMLInputElement) => [field.selectionStart, field.selectionEnd])).toEqual([0, 40]);
+        await summary.press('Enter');
+        await expect(status).not.toHaveAttribute('open', '');
 
         const downloading = page.waitForEvent('download', { timeout: 5_000 });
         const [download] = await Promise.all([downloading, page.getByRole('button', { name: 'Download copy', exact: true }).click()]);
@@ -238,6 +263,23 @@ test('Files editor-update awareness follows actual production workers and preser
           await expectDraft(page, bytes);
         }
 
+        const desktop = page.viewportSize()!;
+        await page.setViewportSize({ width: 390, height: 844 });
+        await summary.click();
+        const compact = await expectSourceRevision(status, scratchSourceRevision);
+        await expectSourceRevisionFits(page, status, compact.full);
+        await context.setOffline(true);
+        try {
+          expect(await page.evaluate(() => navigator.onLine)).toBe(false);
+          await expectSourceRevision(status, scratchSourceRevision);
+          await expectBuildCache(page, a);
+          expect(await registrationState(page)).toEqual(waitingB);
+          await expectDraft(page, bytes);
+        } finally { await context.setOffline(false); }
+        await summary.click();
+        await expect(status).not.toHaveAttribute('open', '');
+        await page.setViewportSize(desktop);
+
         await closeEditor(other);
         expect(context.pages()).toEqual([page]);
         expect(await registrationState(page)).toEqual(waitingB);
@@ -260,6 +302,15 @@ test('Files editor-update awareness follows actual production workers and preser
         expect(await projectBytes(reopened)).toBe(bytes);
         await expect(reopened.getByRole('button', { name: 'Undo (0)', exact: true })).toBeDisabled();
         await expect(editorReady(reopened)).toBeHidden();
+        const freshStatus = statusDetails(reopened);
+        await freshStatus.locator('summary').click();
+        if (expectedB !== undefined) {
+          await expectSourceRevision(freshStatus, expectedB);
+          console.log(`editor-update source commits: scratch A ${scratchSourceRevision} retained online/offline; untouched B ${expectedB} equals Verify checkout after fresh navigation`);
+        } else {
+          await expect(freshStatus.getByText('Source commit in this tab: unavailable.', { exact: true })).toBeVisible();
+          await expect(freshStatus.getByRole('textbox', { name: 'Full source commit', exact: true })).toHaveCount(0);
+        }
         console.log('editor-update close/reopen: one close left A usable; last close and normal online navigation executed B; explicit Restore recovered exact bytes');
       } finally { await context.close(); }
     });

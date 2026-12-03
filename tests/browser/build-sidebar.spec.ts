@@ -20,6 +20,14 @@ test('keyboard pickup focuses Drawing, not canvas; held Enter is not a placement
   const before = await graph(page);
   const lamp = partTile(page, 'Lamp');
   const canvas = drawing(page).getByRole('img', { name: 'Circuit drawing canvas' });
+  const [sidebar, workspace, inspector, surface] = await Promise.all([
+    build(page).boundingBox(), drawing(page).boundingBox(),
+    page.getByRole('complementary', { name: 'Inspector and wiring', exact: true }).boundingBox(), canvas.boundingBox(),
+  ]);
+  if (!sidebar || !workspace || !inspector || !surface) throw new Error('Expected all three desktop panes and the canvas');
+  expect(surface.width).toBe(955); // 1440px minus the existing 205px and 280px columns.
+  expect(sidebar.x + sidebar.width).toBeLessThanOrEqual(workspace.x);
+  expect(workspace.x + workspace.width).toBeLessThanOrEqual(inspector.x);
   await expect(lamp).toBeInViewport();
   await expect(drawing(page).getByRole('link', { name: 'Back to Build' })).toBeHidden();
   await lamp.focus();
@@ -76,6 +84,30 @@ test('exclusive families cover v5; global search and Clear preserve history, sel
     await expect(partBrowser(page).getByRole('button', { expanded: true })).toHaveText(family);
     await expect(tiles(page)).toHaveText([...names]);
   }
+  const timers = partBrowser(page).getByRole('button', { name: 'Timers', exact: true });
+  const longTile = partTile(page, families[4][1][0]);
+  await timers.focus();
+  await page.keyboard.press('Tab');
+  await expect(longTile).toBeFocused();
+  await expect(longTile).toBeInViewport({ ratio: 1 });
+  expect(await longTile.evaluate(tile => {
+    const pane = tile.closest('aside')!, label = tile.querySelector('span')!;
+    const box = tile.getBoundingClientRect(), paneBox = pane.getBoundingClientRect();
+    const clip = { left: paneBox.left + pane.clientLeft, top: paneBox.top + pane.clientTop,
+      right: paneBox.left + pane.clientLeft + pane.clientWidth, bottom: paneBox.top + pane.clientTop + pane.clientHeight };
+    const style = getComputedStyle(tile);
+    const outline = parseFloat(style.outlineWidth), outset = Math.max(0, outline + parseFloat(style.outlineOffset));
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const lines = [...range.getClientRects()];
+    return {
+      labelInsideTile: lines.length > 0 && lines.every(line => line.left >= box.left && line.right <= box.right
+        && line.top >= box.top && line.bottom <= box.bottom),
+      focusInsidePane: tile.matches(':focus-visible') && style.outlineStyle !== 'none' && outline > 0
+        && box.left - outset >= Math.max(0, clip.left) && box.right + outset <= Math.min(innerWidth, clip.right)
+        && box.top - outset >= Math.max(0, clip.top) && box.bottom + outset <= Math.min(innerHeight, clip.bottom),
+    };
+  })).toEqual({ labelInsideTile: true, focusInsidePane: true });
   await browseParts(page, 'Relays');
   for (const [query, label] of [
     ['on   delay', families[4][1][0]], ['a b selector', families[3][1][0]], ['on off', families[1][1][2]],
@@ -140,10 +172,37 @@ test('390px pickup and Back to Build move focus; objects, devices and tools stay
   const before = await graph(page);
   const name = before.devices.find(device => device.id === lamp.deviceId)!.name;
   const status = drawing(page).locator('.drawing-status');
-  await search(page).fill('not a part');
+  const selected = build(page).getByRole('checkbox', { name: `Select ${name} · Lamp`, exact: true });
   await revealObjects(page);
-  await expect(build(page).getByRole('checkbox', { name: `Select ${name} · Lamp`, exact: true })).toBeChecked();
-  await build(page).getByRole('checkbox', { name: `Select ${name} · Lamp`, exact: true }).uncheck();
+  await expect(list).toHaveAttribute('open', '');
+  await expect(selected).toBeChecked();
+  const input = search(page), result = partTile(page, 'DC source');
+  await input.fill('dc source');
+  await expect(result).toHaveAttribute('aria-pressed', 'false');
+  // Use native sequential focus through the open, populated list; the exact stop count is not a contract.
+  for (let n = 0; n < 20 && !await result.evaluate(el => el === document.activeElement); n++) await page.keyboard.press('Tab');
+  await expect(result).toBeFocused();
+  await expect(result).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Enter');
+  await expect(result).toHaveAttribute('aria-pressed', 'true');
+  await expect(drawing(page)).toBeFocused();
+  await expect(drawing(page)).toBeInViewport();
+  await page.keyboard.press('Tab');
+  await expect(back).toBeFocused();
+  await expect(back).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Enter');
+  await expect(build(page)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(input).toBeFocused();
+  await expect(input).toBeInViewport({ ratio: 1 });
+  await expect(input).toHaveValue('dc source');
+  await expect(selected).toBeChecked();
+  await expect(history(page, 'Undo (1)')).toBeEnabled();
+  await expect(history(page, 'Redo (0)')).toBeDisabled();
+  expect(await graph(page)).toEqual(before);
+
+  await input.fill('not a part');
+  await selected.uncheck();
   await expect(status).toContainText('Selected 0');
   await reveal(page, 'Shared devices');
   await build(page).getByRole('button', { name: `Linked symbols for ${name}`, exact: true }).click();

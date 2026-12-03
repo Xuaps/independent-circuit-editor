@@ -119,6 +119,76 @@ test('real production service worker precache controls page and restarts offline
   await expect(page.getByRole('heading', { name: 'Objects (8 symbols)' })).toBeVisible(); await expect(page.locator('header')).toContainText('Unsaved changes');
 });
 
+test('the built Build sidebar keeps Object list closed through a 7 → 0 → 7 download round trip', async ({ page }) => {
+  // Use the ordinary production-preview project and the same page throughout. This
+  // seam selects the browser download path; it does not exercise a native picker.
+  await page.addInitScript(() => { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }); });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Independent Circuit Editor', exact: true })).toBeVisible();
+  const buildPane = page.getByRole('complementary', { name: 'Palette and objects', exact: true });
+  const heading = buildPane.getByRole('heading', { level: 3, name: /^Objects \(\d+ symbols\)$/ });
+  const summary = buildPane.locator('summary').filter({ hasText: /^Object list$/ });
+  async function expectClosedCount(symbols: number) {
+    await expect(heading).toHaveCount(1);
+    await expect(heading).toBeVisible();
+    await expect(heading).toHaveText(`Objects (${symbols} symbols)`);
+    await expect(summary).toHaveCount(1);
+    await expect(summary).toBeVisible();
+    await expect(summary.locator('..')).not.toHaveAttribute('open');
+  }
+  async function discardAnd(action: () => Promise<unknown>) {
+    const answered = page.waitForEvent('dialog', { timeout: 5_000 }).then(async dialog => {
+      const kind = dialog.type(), choice = dialog.defaultValue();
+      if (kind === 'prompt' && choice === 'Cancel') await dialog.accept('Discard');
+      else await dialog.dismiss();
+      expect([kind, choice]).toEqual(['prompt', 'Cancel']);
+    });
+    await Promise.all([answered, action()]);
+  }
+
+  const lesson = JSON.parse(await readFile('public/selfhold.circuit.json', 'utf8'));
+  await moreFiles(page);
+  await discardAnd(() => page.getByRole('button', { name: 'Load example', exact: true }).click());
+  await expectClosedCount(7);
+  await inspectProject(page);
+  expect(await graph(page)).toEqual(lesson);
+
+  const builtWorkers = (await readdir('dist/ui/assets')).filter(path => /^worker-[\w-]+\.js$/.test(path));
+  expect(builtWorkers).toHaveLength(1);
+  const workerURL = new URL(`/assets/${builtWorkers[0]}`, page.url()).href;
+  await Promise.all([
+    page.waitForEvent('worker', { predicate: worker => worker.url() === workerURL, timeout: 5_000 }),
+    page.getByRole('button', { name: 'Run', exact: true }).click(),
+  ]);
+  const relay = page.locator('[data-observable="device_relay/energized"]');
+  await expect(relay).toContainText(/energized: false$/);
+  await page.locator('[data-actuator="instance_start"]').focus();
+  await page.keyboard.down(' ');
+  try { await expect(relay).toContainText(/energized: true$/); }
+  finally { await page.keyboard.up(' '); }
+  await expect(relay).toContainText(/energized: true$/);
+  await page.getByRole('button', { name: 'Stop simulation', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Simulation — Editing', exact: true })).toBeVisible();
+  expect(await graph(page)).toEqual(lesson);
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 5_000 }),
+    page.getByRole('button', { name: 'Download copy', exact: true }).click(),
+  ]);
+  expect(await download.failure()).toBeNull();
+  const bytes = await readFile(await download.path());
+  expect(JSON.parse(bytes.toString('utf8'))).toEqual(lesson);
+  await discardAnd(() => page.getByRole('button', { name: 'New', exact: true }).click());
+  await expectClosedCount(0);
+  expect((await graph(page)).sheets).toMatchObject([{ instances: [], junctions: [], wires: [], annotations: [] }]);
+
+  await discardAnd(() => page.getByLabel('Open circuit file', { exact: true }).setInputFiles({
+    name: download.suggestedFilename(), mimeType: 'application/json', buffer: bytes,
+  }));
+  await expectClosedCount(7);
+  expect(await graph(page)).toEqual(lesson);
+});
+
 test('real production service worker caches and runs the pushbutton comparison offline', async ({ page, context }) => {
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto('/'); await page.locator('.file-feedback > summary').click(); await expect(page.getByText('Offline ready', { exact: false })).toBeVisible();
