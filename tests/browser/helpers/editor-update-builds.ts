@@ -8,6 +8,8 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 const marker = 'scratch-a-executed';
+// A fixture identity, not a claim that scratch A was built from a historical commit.
+export const scratchSourceRevision = 'a13579bda13579bda13579bda13579bda13579bd';
 const workerPath = '/service-worker.js';
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
@@ -51,9 +53,10 @@ export async function editorUpdateBuilds(): Promise<Builds> {
         await symlink(join(localModules, entry.name), join(scratchModules, entry.name), 'dir');
       }
     }
-    // Run the same production Vite pipeline as B; only the disposable executing entry differs.
+    // Use the same Vite pipeline, with the fixture revision scoped to scratch A's build.
     await promisify(execFile)(process.execPath, [join(scratchModules, 'vite/bin/vite.js'), 'build'], {
       cwd: scratch, timeout: 25_000, killSignal: 'SIGKILL',
+      env: { ...process.env, VITE_EDITOR_SOURCE_REVISION: scratchSourceRevision },
     });
     const a = await productionBuild(join(scratch, 'dist/ui'), 'A');
     for (const key of ['shellDigest', 'entryPath', 'entryDigest', 'workerDigest', 'cacheName'] as const) {

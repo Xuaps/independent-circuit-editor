@@ -1,5 +1,6 @@
 import { RecoveryDialog } from './recovery-dialog';
 import { useEditorUpdate } from './editor-update';
+import { parseSourceRevision } from './source-revision';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Project } from '../../core/domain/types';
 import type { EditorClient, FileTransaction } from '../editor/application';
@@ -7,6 +8,8 @@ import { browserFiles, canonical, readFile, safeName, writeConfirmed, type Write
 import { RECOVERY_KEY, RecoveryStore } from '../../hosts/browser/recovery';
 import { exportSvg, PrintDesign } from '../export/design';
 import { download } from '../../hosts/browser/files';
+
+const sourceRevision = parseSourceRevision(import.meta.env.VITE_EDITOR_SOURCE_REVISION);
 
 export function FilePanel({ client, lock, replaced }: { client: EditorClient; lock(value: boolean): void; replaced(): void }) {
   const [adapter] = useState(browserFiles), [busy, setBusy] = useState(false), [message, setMessage] = useState('Never confirmed saved. Only APPLIED form changes are saved.'), [pending, setPending] = useState<Project | 'corrupt' | null>(null);
@@ -148,6 +151,12 @@ export function FilePanel({ client, lock, replaced }: { client: EditorClient; lo
         <p>Only APPLIED forms are saved. Download is not confirmation. Design export/print clips to page; off-page data remains in project. Not certified physical scale. No user data uploaded.</p>
         <button type="button" disabled={updateActionsBlocked || checkStatus === 'checking'} onClick={checkForUpdate}>Check for editor update</button>
         <div role="status">{!updateActionsBlocked && checkMessage}</div>
+        {sourceRevision ? <>
+          <p>Source commit in this tab: <a href={sourceRevision.href} target="_blank" rel="noopener noreferrer">{sourceRevision.short} (opens in a new tab)</a></p>
+          <label className="file-source-revision">Full source commit
+            <input type="text" value={sourceRevision.full} readOnly spellCheck={false}/>
+          </label>
+        </> : <p>Source commit in this tab: unavailable.</p>}
       </div>
     </details>
     {updateReady && <>
