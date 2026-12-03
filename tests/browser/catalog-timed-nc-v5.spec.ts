@@ -4,7 +4,7 @@ import { timedNo, tonBlank, tonCoil } from '../fixtures/catalog-ton-lesson';
 import {
   timedNc, timedNcArmed, timedNcChannels, timedNcDone, timedNcKnown, timedNcProfile, timedNcRest, type TimedNcIds, type TimedNcState,
 } from '../fixtures/catalog-timed-nc-v5';
-import { bind, connect, graph, open, place, reveal, runtimeMenu } from './helpers/authoring';
+import { browseParts, revealObjects, bind, connect, graph, open, place, reveal, runtimeMenu } from './helpers/authoring';
 
 const coilName = 'On-delay timer coil (fixed 1 virtual second)';
 const noName = 'Timed NO contact (link to timer)';
@@ -29,6 +29,7 @@ test('fresh browser uses v5 and offers Timed NC contact (link to timer)', async 
   await open(page);
   expect(await graph(page), 'fresh browser project must use the separate v5 profile').toMatchObject(timedNcProfile);
   await expect(profileLabel(page)).toContainText(/\bv5\b/i);
+  await browseParts(page, 'Timers');
   await expect(tile(page, ncName)).toBeEnabled();
 });
 
@@ -39,14 +40,18 @@ test('v4 Timed NC search is passive and guarded New creates a separate blank v5'
   }));
   expect(await graph(page)).toEqual(tonBlank);
   await expect(profileLabel(page)).toContainText(/\bv4\b/i);
+  await browseParts(page, 'Timers');
   await expect(tile(page, coilName)).toBeEnabled();
   await expect(tile(page, noName)).toBeEnabled();
+  await expect(tile(page, ncName)).toHaveCount(0);
   await place(page, 'Lamp', 600, 300);
   await button(page, 'Select / Cancel (Escape)').click();
   const before = await graph(page);
-  await reveal(page, 'Find a part');
-  const search = page.getByLabel('Search definitions', { exact: true });
+  const search = page.getByLabel('Find a part', { exact: true });
   await search.fill('timed nc contact');
+  await expect(tile(page, ncName)).toHaveCount(0);
+  await expect(palette(page).getByText('No matching parts in this profile.')).toBeVisible();
+  await search.fill('core.timer.ton.contact.nc');
   await expect(tile(page, ncName)).toHaveCount(0);
   const guidance = palette(page).getByText(/\bv5\b.*\bNew\b|\bNew\b.*\bv5\b/i).filter({ visible: true });
   await expect(guidance).toBeVisible();
@@ -89,6 +94,7 @@ test('real worker acknowledges complementary Timed NC and NO across Pause, Step,
     await connect(page, `${lamp.id}/p2`, `${source.id}/minus`);
   }
 
+  await revealObjects(page);
   await tile(page, `Unassigned · ${noName}`).click();
   await bind(page, ids.timer);
   await tile(page, `Unassigned · ${ncName}`).click();

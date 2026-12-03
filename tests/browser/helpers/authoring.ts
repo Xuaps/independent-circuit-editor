@@ -6,6 +6,13 @@ export async function reveal(page: Page, name: string) {
   const direct = page.locator('summary').filter({ hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) });
   if (await direct.locator('..').getAttribute('open') === null) await direct.click();
 }
+export const build = (page: Page) => page.getByRole('complementary', { name: 'Palette and objects', exact: true });
+export const partBrowser = (page: Page) => build(page).getByRole('region', { name: 'Parts to place', exact: true });
+export const partTile = (page: Page, name: string) => partBrowser(page).locator('.palette').getByRole('button', { name, exact: true });
+export async function revealObjects(page: Page) { await reveal(page, 'Object list'); }
+export async function browseParts(page: Page, name: string) {
+  await partBrowser(page).getByRole('button', { name, exact: true }).click();
+}
 export async function advanced(page: Page) { await reveal(page, 'Advanced workspace'); }
 export async function moreFiles(page: Page) { await reveal(page, 'More files'); }
 export async function runtimeMenu(page: Page) { await reveal(page, 'Runtime'); }
@@ -17,7 +24,18 @@ export async function inspectProject(page: Page) {
 }
 export async function open(page: Page) { await page.goto('/'); await inspectProject(page); }
 export async function place(page: Page, name: string, x: number, y: number) {
-  await page.getByRole('button', { name, exact: true }).click();
+  if (name === 'Junction tool') await build(page).getByRole('button', { name, exact: true }).click();
+  else {
+    const tile = partTile(page, name);
+    if (!await tile.count()) {
+      // Find the title even inside a closed family, without matching decorative SVG text.
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const label = page.locator('.palette button > span').filter({ hasText: new RegExp(`^${escaped}$`) });
+      const family = partBrowser(page).locator('.part-family').filter({ has: label });
+      await family.getByRole('button', { expanded: false }).click();
+    }
+    await tile.click();
+  }
   await advanced(page);
   await page.getByLabel('Cursor X', { exact: true }).fill(String(x)); await page.getByLabel('Cursor Y', { exact: true }).fill(String(y));
   const before = (await graph(page)).revision; await page.getByRole('button', { name: 'Place at coordinates', exact: true }).click();

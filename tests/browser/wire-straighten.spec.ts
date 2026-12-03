@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Project } from '../../src/core/domain/types';
 import { expectedDetour, horizontalDetour, horizontalRouteWire, routeWire, wireRouteFixture } from '../fixtures/wire-route';
-import { graph, open } from './helpers/authoring';
+import { graph, open, revealObjects } from './helpers/authoring';
 
 test('Remove detour straightens a reopened horizontal wire in one Undo', async ({ page }) => {
   const straight = { ...wireRouteFixture(), formatVersion: 5, modelSet: { id: 'core.dc', version: 5 } } satisfies Project;
@@ -21,6 +21,7 @@ test('Remove detour straightens a reopened horizontal wire in one Undo', async (
   ]);
   await expect.poll(() => graph(page), { message: 'File input opened the v5 project with its stored detour' }).toEqual(detoured);
   await expect(button('New')).toBeEnabled();
+  await revealObjects(page);
   await button('Wire 1').click();
   await expect(button('Wire 1')).toHaveAttribute('aria-pressed', 'true');
   await expect(inspector.getByRole('heading', { name: 'Explicit wiring', exact: true })).toBeVisible();
@@ -62,6 +63,7 @@ async function openDetouredV5(page: BrowserPage) {
   ]);
   await expect.poll(() => graph(page)).toEqual(detoured);
   await expect(buttonNamed(page, 'New')).toBeEnabled();
+  await revealObjects(page);
   return detoured;
 }
 
@@ -284,6 +286,7 @@ test('file and Run locks hide Remove detour; exact saved v5 bytes reopen with un
   await expect.poll(() => graph(page)).toEqual(straightened);
   await expect(buttonNamed(page, 'Undo (0)')).toBeDisabled();
   await expect(buttonNamed(page, 'Redo (0)')).toBeDisabled();
+  await revealObjects(page);
   await expect(wire).toHaveAttribute('aria-pressed', 'false');
   expect(await page.getByTestId('project-json').textContent()).toBe(saved);
   const after = await runStraightenCircuit(page, async () => { expect(await graph(page)).toEqual(straightened); });

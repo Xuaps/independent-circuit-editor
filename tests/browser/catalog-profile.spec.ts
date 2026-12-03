@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { blankV2 } from '../fixtures/catalog-selector-lessons';
 import { timedNcProfile } from '../fixtures/catalog-timed-nc-v5';
-import { connect, graph, inspectProject, open, place, reveal, runtimeMenu } from './helpers/authoring';
+import { browseParts, connect, graph, inspectProject, open, partBrowser, place, reveal, revealObjects, runtimeMenu } from './helpers/authoring';
 
 const v1 = { formatVersion: 1, modelSet: { id: 'core.dc', version: 1 } };
 const v2 = { formatVersion: 2, modelSet: { id: 'core.dc', version: 2 } };
@@ -42,6 +42,7 @@ test('a blank browser design identifies the expanded v5 catalog and still offers
   expect(blank, 'New browser documents use core.dc v5').toMatchObject(timedNcProfile);
   expect(blank.sheets[0]).toMatchObject({ instances: [], wires: [], junctions: [], annotations: [] });
   await expect(profileLabel(page, 5)).toBeVisible();
+  await browseParts(page, 'Switches & buttons');
   await expect(switchTile(page)).toBeEnabled();
   const part = await place(page, (await switchTile(page).innerText()).trim(), 300, 100);
   expect(part.definition.id).toBe('core.switch.spst');
@@ -55,9 +56,10 @@ test('uploaded v1 self-hold keeps its profile and edit history on Cancel; guarde
   const opened = await graph(page);
   expect(opened).toEqual(JSON.parse(sample.toString()));
   expect(opened).toMatchObject(v1);
+  await expect(partBrowser(page).getByRole('heading', { level: 4 })).toHaveText(['Power & lamps', 'Switches & buttons', 'Relays']);
+  await browseParts(page, 'Switches & buttons');
   await expect(switchTile(page)).toHaveCount(0); // A disabled tile would still be found by role.
-  await reveal(page, 'Find a part');
-  const search = page.getByLabel('Search definitions', { exact: true });
+  const search = page.getByLabel('Find a part', { exact: true });
   await search.fill('switch');
   await expect(switchTile(page)).toHaveCount(0);
   const guidance = palette(page).getByText(/\b(?:new|separate|another)\b/i)
@@ -77,6 +79,7 @@ test('uploaded v1 self-hold keeps its profile and edit history on Cancel; guarde
   await chooseReplacement(page, 'Cancel', () => newDesign(page).click());
   await expect(page.getByTestId('file-status')).toContainText('Switch canceled');
   expect(await graph(page)).toEqual(draft);
+  await browseParts(page, 'Switches & buttons');
   await expect(switchTile(page)).toHaveCount(0);
   await expect(undo).toBeEnabled();
   await undo.click();
@@ -111,6 +114,7 @@ test('native Save-to-New preserves the exact edited canonical v1 design before o
   await open(page);
   await chooseReplacement(page, 'Discard', () => upload(page, sample));
   const original = await graph(page);
+  await revealObjects(page);
   await palette(page).getByRole('button', { name: 'K1 · Relay coil', exact: true }).click();
   await reveal(page, 'Device settings and linked symbols');
   await page.getByLabel('Device name', { exact: true }).fill('LegacyRelay');
@@ -150,6 +154,7 @@ test('restoring a pre-existing canonical v1 record keeps its exact document and 
   const restored = await graph(page);
   expect(restored).toEqual(project);
   expect(restored).toMatchObject(v1);
+  await browseParts(page, 'Switches & buttons');
   await expect(switchTile(page)).toHaveCount(0);
   expect(await storage()).toEqual([[recovery.key, recovery.bytes]]);
 });
@@ -157,8 +162,9 @@ test('restoring a pre-existing canonical v1 record keeps its exact document and 
 test('a switched lamp stays on after release and focus loss, steps off, and matches CLI verification without saving live state', async ({ page }) => {
   await page.addInitScript(() => { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }); });
   await openV2(page);
-  expect(await switchTile(page).count(), 'Expanded Build palette offers exactly one maintained SPST').toBe(1);
   const source = await place(page, 'DC source', 100, 100);
+  await browseParts(page, 'Switches & buttons');
+  await expect(switchTile(page), 'Expanded Build palette offers exactly one maintained SPST').toHaveCount(1);
   const part = await place(page, (await switchTile(page).innerText()).trim(), 300, 100);
   const lamp = await place(page, 'Lamp', 500, 100);
   await reveal(page, 'Explicit wiring');
@@ -305,8 +311,7 @@ test('390 CSS px: v1 switch search names the guarded New path without offering c
   const sample = await readFile('examples/p0/selfhold.circuit.json');
   await chooseReplacement(page, 'Discard', () => upload(page, sample));
   await expect(profileLabel(page, 1)).toBeVisible();
-  await reveal(page, 'Find a part');
-  await page.getByLabel('Search definitions').fill('switch');
+  await page.getByLabel('Find a part').fill('switch');
   await expect(switchTile(page)).toHaveCount(0);
   const guidance = palette(page).getByText(/expanded v5 design/i);
   await inNarrowViewport(guidance, 'v1 search guidance');
@@ -324,6 +329,7 @@ test('390 CSS px: per-switch paused intent is visible before acknowledgement wit
   await page.setViewportSize({ width: narrowWidth, height: 844 });
   await openV2(page);
   await place(page, 'DC source', 100, 100);
+  await browseParts(page, 'Switches & buttons');
   const name = (await switchTile(page).innerText()).trim();
   await place(page, name, 300, 100);
   await place(page, name, 500, 100);

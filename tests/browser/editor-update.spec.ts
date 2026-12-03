@@ -1,7 +1,7 @@
 import { expect, test, type Dialog, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { inspectProject, place } from './helpers/authoring';
+import { inspectProject, place, revealObjects } from './helpers/authoring';
 import { editorUpdateBuilds, expectBuildCache, openEditorBuild, scratchSourceRevision, withEditorUpdateServer } from './helpers/editor-update-builds';
 import { expectSourceRevision, expectSourceRevisionFits } from './helpers/source-revision';
 
@@ -80,6 +80,7 @@ const nativeCheck = (page: Page) => page.evaluate(async () => {
 async function makeDraft(page: Page) {
   await inspectProject(page);
   await place(page, 'Lamp', 200, 200);
+  await revealObjects(page);
   await lampSelection(page).check();
   await expect(page.getByTestId('design-status')).toContainText('Unsaved changes');
   const bytes = (await projectBytes(page))!;

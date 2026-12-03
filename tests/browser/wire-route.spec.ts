@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Point, Project } from '../../src/core/domain/types';
 import { expectedDetour, horizontalDetour, horizontalRouteWire, verticalDetour, verticalRouteWire, wireRouteFixture } from '../fixtures/wire-route';
-import { graph, open, reveal } from './helpers/authoring';
+import { graph, open, reveal, revealObjects } from './helpers/authoring';
 
 declare global {
   interface Window {
@@ -33,6 +33,7 @@ async function loadFixture(page: Page) {
   await open(page);
   page.once('dialog', async dialog => { await dialog.accept('Discard'); });
   await upload(page, JSON.stringify(project), project);
+  await revealObjects(page);
   await history(page, 0, 0);
   return project;
 }

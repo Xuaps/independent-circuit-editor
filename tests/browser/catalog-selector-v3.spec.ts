@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { blankV2, controllerDefinition, observerDefinition, selectorProfile, selectorScenario, spstWitness } from '../fixtures/catalog-selector-lessons';
 import { timedNcProfile } from '../fixtures/catalog-timed-nc-v5';
-import { bind, connect, graph, inspectProject, open, place, reveal, runtimeMenu } from './helpers/authoring';
+import { browseParts, revealObjects, bind, connect, graph, inspectProject, open, place, reveal, runtimeMenu } from './helpers/authoring';
 
 const controllerName = 'A/B selector (controller)';
 const observerName = 'Linked selector contact (2 terminals)';
@@ -63,8 +63,7 @@ for (const version of [1, 2]) {
     await place(page, 'Lamp', 800, 400);
     const draft = await graph(page);
     expect(draft).toMatchObject({ formatVersion: version, modelSet: { id: 'core.dc', version } });
-    await reveal(page, 'Find a part');
-    const search = page.getByLabel('Search definitions', { exact: true });
+    const search = page.getByLabel('Find a part', { exact: true });
     for (const query of ['A/B selector', 'linked selector contact']) {
       await search.fill(query);
       await expect(tile(page, controllerName)).toHaveCount(0);
@@ -85,6 +84,7 @@ for (const version of [1, 2]) {
     expect(fresh.projectId).not.toBe(draft.projectId);
     expect(fresh.sheets[0]).toMatchObject({ instances: [], wires: [], junctions: [], annotations: [] });
     await expect(page.locator('header.project-bar .project-identity')).toContainText(/\bv5\b/i);
+    await browseParts(page, 'A/B selection');
     await expect(tile(page, controllerName)).toBeEnabled();
     await expect(tile(page, observerName)).toBeEnabled();
   });
@@ -128,6 +128,7 @@ test('explicitly wired v3 A/B selector binds an unassigned contact, switches kno
   }
   const unassigned = await graph(page);
   expect(unassigned.sheets[0]!.wires).toHaveLength(6);
+  await revealObjects(page);
   await tile(page, `Unassigned · ${observerName}`).click();
   const binding = page.getByRole('combobox', { name: 'Bound device', exact: true });
   await expect(binding).toHaveValue('');

@@ -1,4 +1,4 @@
-import { advanced, moreFiles, reveal } from './helpers/authoring';
+import { browseParts, revealObjects, advanced, moreFiles, reveal } from './helpers/authoring';
 import { graph, open, place, connect, node, bind, observeBrowser } from './helpers/authoring';
 import { test, expect, errors, type Page } from '@playwright/test';
 import type { Project } from '../../src/core/domain/types';
@@ -154,6 +154,7 @@ test('visible blank authoring makes a complete selfhold/lamp graph with delibera
 
 test('real focus/key authoring, native property typing, rejected edits and escape preserve graph', async ({ page }) => {
   const browser = observeBrowser(page); await open(page);
+  await browseParts(page, 'Relays');
   await page.getByRole('button', { name: 'Relay coil', exact: true }).focus(); await page.keyboard.press('Enter');
   const canvas = page.getByRole('img', { name: 'Circuit drawing canvas' }); await canvas.focus(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('r'); await page.keyboard.press('Enter');
   await expect.poll(async () => (await graph(page)).revision).toBe(1);
@@ -172,6 +173,7 @@ test('real focus/key authoring, native property typing, rejected edits and escap
   await expect.poll(async () => (await graph(page)).sheets[0]!.wires.length).toBe(1);
   const attached = (await graph(page)).sheets[0]!.wires[0]!;
   // select linked contact using visible object navigation, then real canvas shortcuts
+  await revealObjects(page);
   await page.getByRole('button', { name: 'K1 · Relay NO contact', exact: true }).click(); await canvas.focus(); await page.keyboard.press('r');
   await expect.poll(async () => (await graph(page)).sheets[0]!.instances.find(i => i.id === contact.id)!.transform.rotation).toBe(90);
   await page.keyboard.press('Control+z'); await expect.poll(async () => (await graph(page)).sheets[0]!.instances.find(i => i.id === contact.id)!.transform.rotation).toBe(0);
@@ -182,6 +184,7 @@ test('real focus/key authoring, native property typing, rejected edits and escap
   await expect.poll(async () => (await graph(page)).sheets[0]!.instances.find(i => i.id === contact.id)!.transform.position).toEqual({ x: 300, y: 200 });
   const transformed = await graph(page); expect(oracle.validateProject(transformed).ok).toBe(true);
   expect(transformed.sheets[0]!.wires[0]!.from).toEqual(attached.from); expect(transformed.sheets[0]!.wires[0]!.to).toEqual(attached.to);
+  await browseParts(page, 'Power & lamps');
   const beforeCancel = await graph(page); await page.getByRole('button', { name: 'Lamp', exact: true }).click(); await canvas.focus(); await page.keyboard.press('Escape'); expect(await graph(page)).toEqual(beforeCancel);
   await page.getByRole('button', { name: 'Lamp', exact: true }).click(); await advanced(page); await page.getByLabel('Cursor X', { exact: true }).fill('1.2'); await advanced(page); await page.getByRole('button', { name: 'Place at coordinates', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('rejected'); expect(await graph(page)).toEqual(beforeCancel);
@@ -236,6 +239,7 @@ test('preview rotation applies only to the next symbol during repeated placement
   expect(before.sheets[0]!.instances).toEqual([first]);
   expect(first.transform.rotation).toBe(0);
   const lampTool = page.getByRole('button', { name: 'Lamp', exact: true });
+  await revealObjects(page);
   const firstObject = page.getByRole('button', { name: 'H1 · Lamp', exact: true });
   async function expectPreview(rotation: number) {
     await expect(lampTool).toHaveAttribute('aria-pressed', 'true');
@@ -275,6 +279,7 @@ test('wired selection rotation preserves named endpoints, undoes atomically and 
   const source = await place(page, 'DC source', 200, 300), lamp = await place(page, 'Lamp', 600, 300);
   await connect(page, `${source.id}/plus`, `${lamp.id}/p1`);
   await connect(page, `${lamp.id}/p2`, `${source.id}/minus`);
+  await revealObjects(page);
   await page.getByRole('button', { name: 'H1 · Lamp', exact: true }).click();
   const before = await graph(page);
   const rotateLeft = page.getByRole('button', { name: 'Rotate left 90°', exact: true });
@@ -340,6 +345,7 @@ test('pointer coordinates under zoom/pan, drag, terminal click, detach/delete an
   const connected = await graph(page), wire = connected.sheets[0]!.wires[0]!;
   await page.getByRole('button', { name: 'Detach from end', exact: true }).click(); expect((await graph(page)).sheets[0]!.wires[0]!.from.kind).toBe('dangling');
   await page.getByRole('button', { name: /^Undo \(/ }).click(); expect((await graph(page)).sheets[0]!.wires[0]).toEqual(wire);
+  await revealObjects(page);
   await page.getByRole('button', { name: 'H1 · Lamp', exact: true }).click();
   const beforeCancel = await graph(page); page.once('dialog', d => d.dismiss()); await page.getByRole('button', { name: 'Delete selection', exact: true }).click(); expect(await graph(page)).toEqual(beforeCancel);
   page.once('dialog', d => d.accept()); await page.getByRole('button', { name: 'Delete selection', exact: true }).click();
@@ -434,6 +440,7 @@ test('explicit split+branch/relocation, independent copy, duplicate-name rejecti
   await connect(page, upper, lower);
   const crossing = (await graph(page)).sheets[0]!.wires.find(w => w.from.kind === 'junction' && w.from.junctionId === upper)!;
   expect((await graph(page)).sheets[0]!.junctions).toHaveLength(2);
+  await revealObjects(page);
   await page.getByRole('button', { name: 'Wire 1', exact: true }).click();
   await page.getByLabel('Split X', { exact: true }).fill('400');
   await page.getByLabel('Split Y', { exact: true }).fill(String(y)); await page.getByRole('combobox', { name: 'Optional branch from terminal', exact: true }).selectOption(`${a.id}/a2`);
