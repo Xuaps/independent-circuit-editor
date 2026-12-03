@@ -28,9 +28,10 @@ export async function place(page: Page, name: string, x: number, y: number) {
   else {
     const tile = partTile(page, name);
     if (!await tile.count()) {
-      // For existing authoring specs, open the family that owns the requested title.
+      // Find the title even inside a closed family, without matching decorative SVG text.
       const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const family = partBrowser(page).locator('.part-family').filter({ has: page.locator('.palette button').filter({ hasText: new RegExp(`^${escaped}$`) }) });
+      const label = page.locator('.palette button > span').filter({ hasText: new RegExp(`^${escaped}$`) });
+      const family = partBrowser(page).locator('.part-family').filter({ has: label });
       await family.getByRole('button', { expanded: false }).click();
     }
     await tile.click();

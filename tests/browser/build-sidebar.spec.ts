@@ -11,6 +11,12 @@ const families = [
 const drawing = (page: Page) => page.getByRole('region', { name: 'Drawing workspace', exact: true });
 const search = (page: Page) => build(page).getByLabel('Find a part', { exact: true });
 const tiles = (page: Page) => partBrowser(page).locator('.palette').getByRole('button');
+async function expectTileLabels(page: Page, names: readonly string[]) {
+  const buttons = tiles(page);
+  await expect(buttons).toHaveCount(names.length);
+  // Decorative glyphs can contain SVG text; the visible title is the sibling span.
+  await expect(buttons.locator(':scope > span')).toHaveText([...names]);
+}
 const toolState = (page: Page) => drawing(page).locator('.drawing-status > span');
 const history = (page: Page, name: string) => page.getByRole('navigation', { name: 'History', exact: true }).getByRole('button', { name, exact: true });
 
@@ -102,7 +108,7 @@ test('exclusive families cover v5; global search and Clear preserve history, sel
   for (const [family, names] of families) {
     await browseParts(page, family);
     await expect(partBrowser(page).getByRole('button', { expanded: true })).toHaveText(family);
-    await expect(tiles(page)).toHaveText([...names]);
+    await expectTileLabels(page, names);
   }
   const timers = partBrowser(page).getByRole('button', { name: 'Timers', exact: true });
   const longTile = partTile(page, families[4][1][0]);
@@ -134,7 +140,7 @@ test('exclusive families cover v5; global search and Clear preserve history, sel
     ['timed NC contact', families[4][1][2]], ['core.timer.ton.contact.nc', families[4][1][2]],
   ] as const) {
     await input.fill(query);
-    await expect(tiles(page)).toHaveText([label]);
+    await expectTileLabels(page, [label]);
     await expect(input).toBeFocused();
   }
   await input.press('Enter');
@@ -146,7 +152,7 @@ test('exclusive families cover v5; global search and Clear preserve history, sel
   await expect(input).toBeFocused();
   await expect(input).toHaveValue('');
   await expect(partBrowser(page).getByRole('button', { expanded: true })).toHaveText('Relays');
-  await expect(tiles(page)).toHaveText([...families[2][1]]);
+  await expectTileLabels(page, families[2][1]);
   expect(await graph(page)).toEqual(before);
   await expect(toolState(page)).toHaveText(state);
   await expect(selected).toHaveAttribute('data-instance', lamp.id);
