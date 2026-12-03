@@ -8,6 +8,7 @@ import { detouredWireRoute, planCopy, planDelete, planDetach, planJoin, planSpli
 import { planRelocateJunctions } from '../../core/editor/relocation';
 import { endpointPosition } from '../../core/domain/geometry';
 import { serializeProject } from '../../core/persistence';
+import { wireJunctionHit, type WireJunctionHit } from './wire-junction';
 import { diagnostic, freeze, type Endpoint, type Instance, type Operation, type Point, type Project, type Result, type Transform } from '../../core/domain/types';
 
 type WireRouteBasis = Readonly<{ design: Project; routeToken: symbol }>;
@@ -23,6 +24,7 @@ export type Intent =
  | ({ kind: 'wire-route'; wireId: string; offset: number } & WireRouteBasis)
  | ({ kind: 'wire-straighten'; wireId: string } & WireRouteBasis)
  | { kind: 'split'; wireId: string; point: Point; from?: Endpoint }
+ | ({ kind: 'split-wire-gesture'; hit: WireJunctionHit } & WireRouteBasis)
  | { kind: 'join'; wireId: string; side: 'from' | 'to'; endpoint: Endpoint }
  | { kind: 'detach'; wireId: string; side: 'from' | 'to' }
  | { kind: 'relocate'; id: string; position: Point }
@@ -130,11 +132,20 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
         }
         result = planned(intent.kind === 'wire-route' ? planWireRoute(p, wireId, intent.offset) : planWireStraighten(p, wireId)); break;
       }
+      case 'split-wire-gesture':
       case 'split': {
-        const junctionId = id(), tailId = id(), split = planSplit(p, intent.wireId, intent.point, junctionId, tailId);
+        if (intent.kind === 'split-wire-gesture') {
+          if (locked || fileBusy) { result = fail(locked ? 'EDIT_LOCKED' : 'FILE_BUSY'); break; }
+          if (intent.routeToken !== wireRouteToken || intent.design !== cached.design) { result = fail('STALE_WIRE_SPLIT'); break; }
+          const live = wireJunctionHit(p, intent.hit.point);
+          if (!live || live.wireId !== intent.hit.wireId || live.segment !== intent.hit.segment ||
+              !sameRoutePoint(live.point, intent.hit.point)) { result = fail('STALE_WIRE_SPLIT'); break; }
+        }
+        const { wireId, point } = intent.kind === 'split-wire-gesture' ? intent.hit : intent;
+        const junctionId = id(), tailId = id(), split = planSplit(p, wireId, point, junctionId, tailId);
         if (!split.ok) { result = split; break; }
         const ops = [...split.value.operations];
-        if (intent.from) {
+        if (intent.kind === 'split' && intent.from) {
           const a = endpointPosition(s, intent.from, p.modelSet.version), b = intent.point;
           if (!a) { result = fail('MISSING_ENDPOINT'); break; }
           ops.push({ op: 'wire.add', sheetId: s.id, wire: { id: id(), from: intent.from, to: { kind: 'junction', junctionId }, waypoints: a.x === b.x || a.y === b.y ? [] : [{ x: b.x, y: a.y }] } });
