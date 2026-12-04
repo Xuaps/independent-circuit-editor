@@ -379,3 +379,106 @@ test('changing the selected wire clears only its unsubmitted split coordinates a
   await expectUnchanged(page, { ...before, revision: before.revision + 2 });
   await expect(button(page, 'Redo (1)')).toBeEnabled();
 });
+
+test('joining a selected wire requires fresh choices after switching wires', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  await page.clock.install();
+  await page.addInitScript(key => {
+    const setItem = Storage.prototype.setItem;
+    window.wireSplitRecoveryWrites = 0;
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.wireSplitRecoveryWrites++;
+    };
+  }, key);
+  const recovery = () => page.evaluate(key => ({
+    bytes: localStorage.getItem(key), writes: window.wireSplitRecoveryWrites,
+  }), key);
+  const dangling = (x: number, y: number) => ({ kind: 'dangling' as const, position: { x, y } });
+  const a = { id: 'a', from: dangling(100, 100), to: dangling(300, 100), waypoints: [] };
+  const b = { id: 'b', from: dangling(100, 250), to: dangling(300, 250), waypoints: [] };
+  const sheet = {
+    id: 'sheet', name: 'Sheet 1', page: { width: 900, height: 500, unit: 'du' as const },
+    instances: [], wires: [a, b], annotations: [],
+    junctions: [{ id: 'target_a', position: { x: 480, y: 100 } }, { id: 'target_b', position: { x: 560, y: 250 } }],
+  };
+  const before: Project = {
+    format: 'circuit-project', formatVersion: 1, modelSet: { id: 'core.dc', version: 1 },
+    projectId: 'join_target', title: 'Wire join target', revision: 7, devices: [], sheets: [sheet],
+  };
+  await open(page);
+  await openFile(page, Buffer.from(JSON.stringify(before)));
+  await expect.poll(() => graph(page)).toEqual(before);
+  await expect(button(page, 'New')).toBeEnabled();
+  await revealObjects(page);
+  await page.clock.runFor(301);
+  const settled = await recovery();
+  expect(settled.bytes).toBe(await page.getByTestId('project-json').textContent());
+  expect(settled.writes).toBeGreaterThan(0);
+
+  const inspector = page.getByRole('complementary', { name: 'Inspector and wiring', exact: true });
+  const side = inspector.getByRole('combobox', { name: 'Wire end', exact: true });
+  const endpoint = inspector.getByRole('combobox', { name: 'Join endpoint', exact: true });
+  const submit = inspector.getByRole('button', { name: 'Join selected wire end', exact: true });
+  const activate = async (control: ReturnType<typeof button>) => {
+    await control.focus();
+    await expect(control).toBeFocused();
+    await page.keyboard.press('Enter');
+  };
+  const select = async (name: string) => {
+    const control = button(page, name);
+    await activate(control);
+    await expect(control).toHaveAttribute('aria-pressed', 'true');
+    await expect(control).toBeFocused();
+    await expect(inspector.getByRole('heading', { name, exact: true })).toBeVisible();
+  };
+  const expectChoices = async (sideValue: string, endpointValue: string) => {
+    await expect(side).toHaveValue(sideValue);
+    await expect(endpoint).toHaveValue(endpointValue);
+  };
+
+  await select('Wire 1');
+  await expectChoices('', '');
+  await side.selectOption('to');
+  await endpoint.selectOption('target_a');
+  await select('Wire 1');
+  await expectChoices('to', 'target_a');
+  await select('Wire 2');
+  await expectChoices('', '');
+  await expect(submit).toBeEnabled();
+
+  // An old draft could legally reroute B.to to target_a with a horizontal-first elbow.
+  for (const [sideValue, endpointValue, missing] of [['', '', side], ['', 'target_b', side], ['to', '', endpoint]] as const) {
+    await side.selectOption(sideValue);
+    await endpoint.selectOption(endpointValue);
+    await activate(submit);
+    await expect(missing).toBeFocused();
+    expect(await side.evaluate((input: HTMLSelectElement) => input.validity.valueMissing)).toBe(sideValue === '');
+    expect(await endpoint.evaluate((input: HTMLSelectElement) => input.validity.valueMissing)).toBe(endpointValue === '');
+    await page.clock.runFor(301);
+    await expectUnchanged(page, before);
+    await expect(button(page, 'Redo (0)')).toBeDisabled();
+    expect(await recovery()).toEqual(settled);
+  }
+
+  await select('Wire 1');
+  await expectChoices('', '');
+  await select('Wire 2');
+  await expectChoices('', '');
+  await side.selectOption('to');
+  await endpoint.selectOption('target_b');
+  await activate(submit);
+  await expect(button(page, 'Undo (1)')).toBeEnabled();
+  await expect(button(page, 'Redo (0)')).toBeDisabled();
+  expect(await graph(page)).toEqual({ ...before, revision: before.revision + 1, sheets: [{
+    ...sheet, wires: [a, { ...b, to: { kind: 'junction', junctionId: 'target_b' } }],
+  }] });
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({
+    bytes: await page.getByTestId('project-json').textContent(), writes: settled.writes + 1,
+  });
+
+  await button(page, 'Undo (1)').click();
+  await expectUnchanged(page, { ...before, revision: before.revision + 2 });
+  await expect(button(page, 'Redo (1)')).toBeEnabled();
+});

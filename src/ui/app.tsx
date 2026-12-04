@@ -93,17 +93,20 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   const drag = useRef<{ id: string; pointerId: number; start: Point; original: Point } | null>(null), svg = useRef<SVGSVGElement>(null);
   useEffect(() => { if (view.mode !== 'Editing') { drag.current = null; setDragPreview(null); setTool('select'); setWireStart(null); } }, [view.mode]);
   const current = sheet.instances.find(i => i.id === selection[0]), selectedWire = sheet.wires.find(w => w.id === selection[0]), junction = sheet.junctions.find(j => j.id === selection[0]);
-  const splitWireId = selectedWire?.id, previousSplitWireId = useRef<string | undefined>(undefined);
+  const selectedWireId = selectedWire?.id, previousWireId = useRef<string | undefined>(undefined);
   const splitX = useRef<HTMLInputElement>(null), splitY = useRef<HTMLInputElement>(null), splitBranch = useRef<HTMLSelectElement>(null);
+  const joinSide = useRef<HTMLSelectElement>(null), joinEndpoint = useRef<HTMLSelectElement>(null);
   useLayoutEffect(() => {
-    const previous = previousSplitWireId.current;
-    previousSplitWireId.current = splitWireId;
-    if (previous === undefined || splitWireId === undefined || previous === splitWireId) return;
-    // Clear the old wire's draft without remounting controls or moving focus.
+    const previous = previousWireId.current;
+    previousWireId.current = selectedWireId;
+    if (previous === undefined || selectedWireId === undefined || previous === selectedWireId) return;
+    // Clear the old wire's drafts without remounting controls or moving focus.
     if (splitX.current) splitX.current.value = '';
     if (splitY.current) splitY.current.value = '';
     if (splitBranch.current) splitBranch.current.value = '';
-  }, [splitWireId]);
+    if (joinSide.current) joinSide.current.value = '';
+    if (joinEndpoint.current) joinEndpoint.current.value = '';
+  }, [selectedWireId]);
   const selectedAnnotation = sheet.annotations.find(a => a.id === selection[0]);
   const [routeDraft, setRouteDraft] = useState<WireRouteDraft | null>(null);
   const [staleRoute, setStaleRoute] = useState<Pick<WireRouteDraft, 'design' | 'wireId'> | null>(null);
@@ -566,7 +569,14 @@ export function App({ client: supplied }: { client?: EditorClient }) {
             <button onClick={cancelRoute}>Cancel</button>
           </section>}
           <form onSubmit={e => { const d = form(e), from = endpointSelect(String(d.get('branch'))); void send({ kind: 'split', wireId: selectedWire.id, point: { x: number(d, 'x'), y: number(d, 'y') }, ...(from ? { from } : {}) }); }}><label>Split X<input ref={splitX} name="x" type="number" required defaultValue={position.x}/></label><label>Split Y<input ref={splitY} name="y" type="number" required defaultValue={position.y}/></label><label>Optional branch from terminal<select ref={splitBranch} name="branch"><option value="">Split only</option>{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label><button>Split / join explicitly</button></form>
-          <form onSubmit={e => { const d = form(e), endpoint = endpointSelect(String(d.get('endpoint'))); if (endpoint) void send({ kind: 'join', wireId: selectedWire.id, side: d.get('side') as 'from' | 'to', endpoint }); }}><label>Wire end<select name="side"><option>from</option><option>to</option></select></label><label>Join endpoint<select name="endpoint">{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label><button>Join selected wire end</button></form>
+          <form onSubmit={e => {
+            const d = form(e), side = d.get('side'), endpoint = endpointSelect(String(d.get('endpoint')));
+            if ((side === 'from' || side === 'to') && endpoint) void send({ kind: 'join', wireId: selectedWire.id, side, endpoint });
+          }}>
+            <label>Wire end<select ref={joinSide} name="side" required defaultValue=""><option value="">Choose a wire end</option><option>from</option><option>to</option></select></label>
+            <label>Join endpoint<select ref={joinEndpoint} name="endpoint" required defaultValue=""><option value="">Choose an endpoint</option>{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label>
+            <button>Join selected wire end</button>
+          </form>
           <button onClick={() => void send({ kind: 'detach', wireId: selectedWire.id, side: 'from' })}>Detach from end</button><button onClick={() => void send({ kind: 'detach', wireId: selectedWire.id, side: 'to' })}>Detach to end</button>
         </section>}
         </details></div><details><summary>{drawing.page}</summary><form onSubmit={e => { const d = form(e); void send({ kind: 'apply', operations: [{ op: 'page.replace', sheetId: sheet.id, page: { width: number(d, 'width'), height: number(d, 'height'), unit: 'du' } }] }); }}><label>{drawing.pageWidth}<input ref={pageWidthInput} name="width" type="number" defaultValue={sheet.page.width}/></label><label>{drawing.pageHeight}<input ref={pageHeightInput} name="height" type="number" defaultValue={sheet.page.height}/></label><button>{drawing.applyPage}</button></form></details>
