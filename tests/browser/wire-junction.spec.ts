@@ -276,3 +276,106 @@ test('explicit wire split requires both coordinates but accepts zero and undoes 
   await history(0, 1);
   expect(await graph(page)).toEqual({ ...before, revision: before.revision + 2 });
 });
+
+test('changing the selected wire clears only its unsubmitted split coordinates and branch', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  await page.clock.install();
+  await page.addInitScript(key => {
+    const setItem = Storage.prototype.setItem;
+    window.wireSplitRecoveryWrites = 0;
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.wireSplitRecoveryWrites++;
+    };
+  }, key);
+  const recovery = () => page.evaluate(key => ({
+    bytes: localStorage.getItem(key), writes: window.wireSplitRecoveryWrites,
+  }), key);
+  const dangling = (x: number, y: number) => ({ kind: 'dangling' as const, position: { x, y } });
+  // (300,200) is strictly inside both unjoined wires; (300,250) belongs only to B.
+  const a = { id: 'a', from: dangling(100, 200), to: dangling(500, 200), waypoints: [] };
+  const b = { id: 'b', from: dangling(300, 100), to: dangling(300, 400), waypoints: [] };
+  const sheet = {
+    id: 'sheet', name: 'Sheet 1', page: { width: 900, height: 500, unit: 'du' as const },
+    instances: [], junctions: [{ id: 'branch', position: { x: 600, y: 200 } }], wires: [a, b], annotations: [],
+  };
+  const before: Project = {
+    format: 'circuit-project', formatVersion: 1, modelSet: { id: 'core.dc', version: 1 },
+    projectId: 'split_target', title: 'Wire split target', revision: 7, devices: [], sheets: [sheet],
+  };
+  await open(page);
+  await openFile(page, Buffer.from(JSON.stringify(before)));
+  await expect.poll(() => graph(page)).toEqual(before);
+  await expect(button(page, 'New')).toBeEnabled();
+  await revealObjects(page);
+  await page.clock.runFor(301);
+  const settled = await recovery();
+  expect(settled.bytes).toBe(await page.getByTestId('project-json').textContent());
+  expect(settled.writes).toBeGreaterThan(0);
+
+  const inspector = page.getByRole('complementary', { name: 'Inspector and wiring', exact: true });
+  const x = inspector.getByRole('spinbutton', { name: 'Split X', exact: true });
+  const y = inspector.getByRole('spinbutton', { name: 'Split Y', exact: true });
+  const branch = inspector.getByRole('combobox', { name: 'Optional branch from terminal', exact: true });
+  const submit = inspector.getByRole('button', { name: 'Split / join explicitly', exact: true });
+  const activate = async (control: ReturnType<typeof button>) => {
+    await control.focus();
+    await expect(control).toBeFocused();
+    await page.keyboard.press('Enter');
+  };
+  const select = async (name: string) => {
+    const control = button(page, name);
+    await activate(control);
+    await expect(control).toHaveAttribute('aria-pressed', 'true');
+    await expect(control).toBeFocused();
+    await expect(inspector.getByRole('heading', { name, exact: true })).toBeVisible();
+  };
+  const expectDraft = async (xValue: string, yValue: string, branchValue: string) => {
+    await expect(x).toHaveValue(xValue);
+    await expect(y).toHaveValue(yValue);
+    await expect(branch).toHaveValue(branchValue);
+  };
+
+  await select('Wire 1');
+  await expectDraft('100', '100', '');
+  await x.fill('300');
+  await y.fill('200');
+  await branch.selectOption('branch');
+  await select('Wire 1');
+  await expectDraft('300', '200', 'branch');
+  await select('Wire 2');
+  await expectDraft('', '', '');
+  await activate(submit);
+  await expect(x).toBeFocused();
+  expect(await x.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(true);
+  expect(await y.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(true);
+  await page.clock.runFor(301);
+  await expectUnchanged(page, before);
+  await expect(button(page, 'Redo (0)')).toBeDisabled();
+  expect(await recovery()).toEqual(settled);
+
+  await select('Wire 1');
+  await expectDraft('', '', '');
+  await select('Wire 2');
+  await expectDraft('', '', '');
+  await x.fill('300');
+  await y.fill('250');
+  await activate(submit);
+  await expect(button(page, 'Undo (1)')).toBeEnabled();
+  await expect(button(page, 'Redo (0)')).toBeDisabled();
+  const after = await graph(page);
+  const result = after.sheets[0]!;
+  const junction = result.junctions.find(item => item.id !== 'branch');
+  const tail = result.wires.find(item => item.id !== a.id && item.id !== b.id);
+  expect(junction).toBeDefined();
+  expect(tail).toBeDefined();
+  const node = { kind: 'junction', junctionId: junction!.id } as const;
+  expect(after).toEqual({ ...before, revision: before.revision + 1, sheets: [{
+    ...sheet,
+    junctions: [...sheet.junctions, { id: node.junctionId, position: { x: 300, y: 250 } }],
+    wires: [a, { ...b, to: node }, { id: tail!.id, from: node, to: b.to, waypoints: [] }],
+  }] });
+  await button(page, 'Undo (1)').click();
+  await expectUnchanged(page, { ...before, revision: before.revision + 2 });
+  await expect(button(page, 'Redo (1)')).toBeEnabled();
+});
