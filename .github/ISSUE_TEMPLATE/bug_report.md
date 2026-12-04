@@ -20,3 +20,5 @@ Was any work lost, or were you blocked from continuing?
 ## Optional context
 
 Which browser were you using? Were you in Editing or Run mode?
+
+Optional: Without reloading the affected tab, expand the file save status (for example, **Unsaved changes** or **Cambios sin guardar**) and enter the short value shown next to **Source commit in this tab** (**Revisión del código en esta pestaña**), or write “unavailable.”
