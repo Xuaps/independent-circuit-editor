@@ -17,7 +17,14 @@ When ready, open **More files** and pick a lesson. If prompted, type **Discard**
 | **Load relay interlock lesson** | Turn RequestA on, then RequestB. B's lamp stays dark while A is active; turn A off to see B take over. |
 | **Load timed changeover lesson** | Turn TimerEnable on. After 1,000 ms of uninterrupted virtual time, the normally closed branch's lamp goes dark and the normally open branch's lamp lights. |
 
-These lessons use an ideal 24 V DC model. They do not demonstrate hardware timing or safety.
+### Open the A/B selector lesson from a file
+
+1. Open the [A/B selector two-lamp project file (`.circuit.json`)](examples/selector/ab-selector.circuit.json) and use **Download raw file**. This disposable v3 lesson isn't listed in **More files**.
+2. In the editor, stop any running simulation. Finish **Save**, or use **Download copy** and verify that the copy reopens, before replacing work you want to keep. Choose **Open** in **Files** and select the downloaded lesson. At the replacement prompt, choose **Cancel** to keep the current drawing, or enter **Discard** only when ready to replace it.
+3. In **Build → Object list**, select **Unassigned · Linked selector contact (2 terminals)**. In the Selection inspector, choose **LessonSelector · selectorAB** under **Bound device**, then **Apply binding**. This shares the selector's position; the two lamp branches are already wired.
+4. Choose **Run** and find **LessonSelector** under **A/B selector controls**. Predict which lamp will light before each change. At **Committed position: A**, only **LampA** lights. Choose **Select B** and wait for committed B: only **LampB** lights. Choose **Select A** to return to LampA only. Use **Stop simulation** when done.
+
+These lessons use an ideal 24 V DC model. They do not demonstrate physical switching, hardware timing, or safety.
 
 ## Current scope
 

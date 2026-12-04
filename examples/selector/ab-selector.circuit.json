@@ -1,0 +1,128 @@
+{
+  "format": "circuit-project",
+  "formatVersion": 3,
+  "modelSet": { "id": "core.dc", "version": 3 },
+  "projectId": "lesson_ab_selector",
+  "revision": 0,
+  "title": "A/B selector: two lamps",
+  "devices": [
+    { "id": "lamp_a", "name": "LampA", "kind": "lamp", "parameters": { "color": "amber" }, "initial": {} },
+    { "id": "lamp_b", "name": "LampB", "kind": "lamp", "parameters": { "color": "amber" }, "initial": {} },
+    { "id": "selector", "name": "LessonSelector", "kind": "selectorAB", "parameters": {}, "initial": {} },
+    { "id": "supply", "name": "Supply", "kind": "dcSupply", "parameters": { "nominalVoltageV": 24 }, "initial": {} }
+  ],
+  "sheets": [
+    {
+      "id": "lesson_sheet",
+      "name": "A/B lesson",
+      "page": { "width": 1000, "height": 800, "unit": "du" },
+      "instances": [
+        {
+          "id": "controller",
+          "deviceId": "selector",
+          "definition": { "id": "core.selector.ab.controller", "version": 1 },
+          "variant": "default",
+          "parameters": {},
+          "label": "",
+          "transform": { "position": { "x": 360, "y": 370 }, "rotation": 0, "mirrorX": false },
+          "markings": { "showDeviceName": true, "showLabel": false, "showTerminals": false, "terminalLabels": {} }
+        },
+        {
+          "id": "lamp_a_symbol",
+          "deviceId": "lamp_a",
+          "definition": { "id": "core.lamp", "version": 1 },
+          "variant": "default",
+          "parameters": {},
+          "label": "",
+          "transform": { "position": { "x": 620, "y": 150 }, "rotation": 0, "mirrorX": false },
+          "markings": { "showDeviceName": true, "showLabel": false, "showTerminals": false, "terminalLabels": {} }
+        },
+        {
+          "id": "lamp_b_symbol",
+          "deviceId": "lamp_b",
+          "definition": { "id": "core.lamp", "version": 1 },
+          "variant": "default",
+          "parameters": {},
+          "label": "",
+          "transform": { "position": { "x": 620, "y": 370 }, "rotation": 0, "mirrorX": false },
+          "markings": { "showDeviceName": true, "showLabel": false, "showTerminals": false, "terminalLabels": {} }
+        },
+        {
+          "id": "linked_contact",
+          "deviceId": null,
+          "definition": { "id": "core.selector.ab.contact", "version": 1 },
+          "variant": "default",
+          "parameters": {},
+          "label": "Bind to LessonSelector",
+          "transform": { "position": { "x": 360, "y": 150 }, "rotation": 0, "mirrorX": false },
+          "markings": { "showDeviceName": true, "showLabel": true, "showTerminals": false, "terminalLabels": {} }
+        },
+        {
+          "id": "source",
+          "deviceId": "supply",
+          "definition": { "id": "core.dc.supply", "version": 1 },
+          "variant": "default",
+          "parameters": {},
+          "label": "",
+          "transform": { "position": { "x": 150, "y": 315 }, "rotation": 0, "mirrorX": false },
+          "markings": { "showDeviceName": true, "showLabel": false, "showTerminals": true, "terminalLabels": {} }
+        }
+      ],
+      "junctions": [
+        { "id": "feed", "position": { "x": 240, "y": 260 } },
+        { "id": "join_returns", "position": { "x": 730, "y": 260 } }
+      ],
+      "wires": [
+        {
+          "id": "wire_branch_a",
+          "from": { "kind": "port", "instanceId": "linked_contact", "portId": "p2" },
+          "to": { "kind": "port", "instanceId": "lamp_a_symbol", "portId": "p1" },
+          "waypoints": []
+        },
+        {
+          "id": "wire_branch_b",
+          "from": { "kind": "port", "instanceId": "controller", "portId": "p2" },
+          "to": { "kind": "port", "instanceId": "lamp_b_symbol", "portId": "p1" },
+          "waypoints": []
+        },
+        {
+          "id": "wire_feed_a",
+          "from": { "kind": "junction", "junctionId": "feed" },
+          "to": { "kind": "port", "instanceId": "linked_contact", "portId": "p1" },
+          "waypoints": [{ "x": 240, "y": 150 }]
+        },
+        {
+          "id": "wire_feed_b",
+          "from": { "kind": "junction", "junctionId": "feed" },
+          "to": { "kind": "port", "instanceId": "controller", "portId": "p1" },
+          "waypoints": [{ "x": 240, "y": 370 }]
+        },
+        {
+          "id": "wire_return_a",
+          "from": { "kind": "port", "instanceId": "lamp_a_symbol", "portId": "p2" },
+          "to": { "kind": "junction", "junctionId": "join_returns" },
+          "waypoints": [{ "x": 730, "y": 150 }]
+        },
+        {
+          "id": "wire_return_b",
+          "from": { "kind": "port", "instanceId": "lamp_b_symbol", "portId": "p2" },
+          "to": { "kind": "junction", "junctionId": "join_returns" },
+          "waypoints": [{ "x": 730, "y": 370 }]
+        },
+        {
+          "id": "wire_supply_feed",
+          "from": { "kind": "port", "instanceId": "source", "portId": "plus" },
+          "to": { "kind": "junction", "junctionId": "feed" },
+          "waypoints": [{ "x": 150, "y": 260 }]
+        },
+        {
+          "id": "wire_supply_return",
+          "from": { "kind": "junction", "junctionId": "join_returns" },
+          "to": { "kind": "port", "instanceId": "source", "portId": "minus" },
+          "waypoints": [{ "x": 790, "y": 260 }, { "x": 790, "y": 470 }, { "x": 150, "y": 470 }]
+        }
+      ],
+      "annotations": []
+    }
+  ]
+}
