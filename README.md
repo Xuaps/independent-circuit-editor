@@ -28,6 +28,15 @@ When ready, open **More files** and pick a lesson. If prompted, type **Discard**
 
 These lessons use an ideal 24 V DC model. They do not demonstrate physical switching, hardware timing, or safety.
 
+## Change a wire route or add a junction
+
+Stop the simulation before editing. The steps use the English editor labels.
+
+- **Change the route without changing connections.** Select one straight wire with no waypoints. In **Inspector and wiring → Explicit wiring**, choose **Edit route** if offered. Move the preview, then choose **Apply route** to keep it or **Cancel** to leave the wire unchanged. Use **Remove detour** when offered to straighten the wire. Both ends stay in place, and crossings do not become connections.
+- **Add a junction without adding a branch.** With **Select / Cancel (Escape)** active, use a desktop mouse to double-click with the primary button on a clear interior point of one wire segment. Avoid ends, bends, existing nodes, and crossings. Or select the wire and, in **Explicit wiring**, enter an interior point on that wire in **Split X** and **Split Y**. Keep **Split only** selected and choose **Split / join explicitly**. The split creates one junction and keeps the original ends connected through it; it does not join any crossing wire.
+
+One **Undo** reverses each applied change.
+
 ## Current scope
 
 - One-sheet circuit projects in the project's own JSON format
