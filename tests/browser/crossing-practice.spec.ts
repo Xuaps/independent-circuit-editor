@@ -87,8 +87,8 @@ test('the linked crossing lesson changes only the chosen end, with committed lam
   const inspector = page.getByRole('complementary', { name: 'Inspector and wiring', exact: true });
   await expect(inspector.getByRole('heading', { name: 'Wire 1', exact: true })).toBeVisible();
   await expect(inspector.getByText('From practice_symbol/p2 → To dangling:460,290', { exact: true })).toBeVisible();
-  await inspector.getByLabel('Wire end', { exact: true }).selectOption('to');
-  await inspector.getByLabel('Join endpoint', { exact: true }).selectOption({ label: 'Junction 2 (560,290)' });
+  await inspector.getByRole('combobox', { name: 'Wire end', exact: true }).selectOption('to');
+  await inspector.getByRole('combobox', { name: 'Join endpoint', exact: true }).selectOption({ label: 'Junction 2 (560,290)' });
   await inspector.getByRole('button', { name: 'Join selected wire end', exact: true }).click();
   const joined: Project = { ...lesson, revision: lesson.revision + 1, sheets: [{ ...sheet,
     wires: [{ ...sheet.wires[0]!, to: { kind: 'junction', junctionId: 'practice_feed_target' } }, ...sheet.wires.slice(1)],
