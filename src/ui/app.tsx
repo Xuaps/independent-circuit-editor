@@ -639,6 +639,6 @@ function InstanceInspector({ instance: i, project, send, select }: { instance: I
       <label>Symbol label<input name="label" defaultValue={i.label}/></label><details><summary>Markings and terminal labels</summary>{(['showDeviceName', 'showLabel', 'showTerminals'] as const).map(k => <label key={k}><input name={k} type="checkbox" defaultChecked={i.markings[k]}/>{k}</label>)}
       {def.ports.map(p => <label key={p.id}>Terminal {p.id} marking<input name={`port-${p.id}`} defaultValue={i.markings.terminalLabels[p.id] ?? p.defaultMarking}/></label>)}</details><button>Apply presentation</button>
     </form>
-    <details><summary>Exact symbol position</summary><form onSubmit={e => { const d = form(e); void send({ kind: 'transform', transforms: { [i.id]: { ...i.transform, position: { x: number(d, 'x'), y: number(d, 'y') } } } }); }}><label>Symbol X<input name="x" type="number" defaultValue={i.transform.position.x}/></label><label>Symbol Y<input name="y" type="number" defaultValue={i.transform.position.y}/></label><button>Move to position</button></form></details>
+    <details><summary>Exact symbol position</summary><form onSubmit={e => { const d = form(e); void send({ kind: 'transform', transforms: { [i.id]: { ...i.transform, position: { x: number(d, 'x'), y: number(d, 'y') } } } }); }}><label>Symbol X<input name="x" type="number" required defaultValue={i.transform.position.x}/></label><label>Symbol Y<input name="y" type="number" required defaultValue={i.transform.position.y}/></label><button>Move to position</button></form></details>
   </>;
 }
