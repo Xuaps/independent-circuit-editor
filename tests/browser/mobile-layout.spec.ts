@@ -52,7 +52,9 @@ async function expectOpenedContentContained(
   expect(contentBox.y, 'opened content starts below its trigger').toBeGreaterThanOrEqual(triggerBox.y + triggerBox.height - 1);
   expect(contentBox.y + contentBox.height, 'opened content expands its control group instead of obscuring later controls')
     .toBeLessThanOrEqual(containerBox.y + containerBox.height + 1);
-  await expectFullyReachable(content);
+  // Center the open menu instead of letting the minimum scroll leave a fractional edge at the viewport boundary.
+  await content.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
+  await expect(content).toBeInViewport({ ratio: 1 });
 }
 
 for (const viewport of phoneViewports) {
