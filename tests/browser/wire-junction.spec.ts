@@ -2,7 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import type { Point, Project } from '../../src/core/domain/types';
 import { expectedDetour, horizontalDetour, horizontalRouteWire, routeWire, wireRouteFixture } from '../fixtures/wire-route';
-import { graph, open } from './helpers/authoring';
+import { graph, open, revealObjects } from './helpers/authoring';
+
+declare global { interface Window { wireSplitRecoveryWrites: number } }
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const canvas = (page: Page) => page.locator('svg[data-canvas]');
@@ -178,4 +180,99 @@ test('ambiguous and ineligible double-clicks do not edit; numeric Split only rem
   const after = await graph(page);
   expect(after.sheets[0]!.junctions).toContainEqual({ id: expect.any(String), position: { x: 300, y: 180 } });
   expect(routeWire(after, horizontalRouteWire)).toEqual(routeWire(before, horizontalRouteWire));
+});
+
+test('explicit wire split requires both coordinates but accepts zero and undoes exactly', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  await page.clock.install();
+  await page.addInitScript(key => {
+    const setItem = Storage.prototype.setItem;
+    window.wireSplitRecoveryWrites = 0;
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.wireSplitRecoveryWrites++;
+    };
+  }, key);
+  const recovery = () => page.evaluate(key => ({
+    bytes: localStorage.getItem(key), writes: window.wireSplitRecoveryWrites,
+  }), key);
+  const history = async (undo: number, redo: number) => {
+    for (const [action, depth] of [['Undo', undo], ['Redo', redo]] as const) {
+      const control = button(page, `${action} (${depth})`);
+      if (depth) await expect(control).toBeEnabled();
+      else await expect(control).toBeDisabled();
+    }
+  };
+
+  const wire = {
+    id: 'original', waypoints: [],
+    from: { kind: 'dangling', position: { x: -80, y: 0 } },
+    to: { kind: 'dangling', position: { x: 240, y: 0 } },
+  } as const;
+  const before: Project = {
+    format: 'circuit-project', formatVersion: 1, modelSet: { id: 'core.dc', version: 1 },
+    projectId: 'split_coordinates', title: 'Wire split coordinates', revision: 7, devices: [],
+    sheets: [{
+      id: 'sheet', name: 'Sheet 1', page: { width: 900, height: 500, unit: 'du' },
+      instances: [], junctions: [], wires: [wire], annotations: [],
+    }],
+  };
+  await open(page);
+  await openFile(page, Buffer.from(JSON.stringify(before)));
+  await expect.poll(() => graph(page)).toEqual(before);
+  await expect(button(page, 'New')).toBeEnabled();
+  await revealObjects(page);
+  await button(page, 'Wire 1').click();
+  await expect(button(page, 'Wire 1')).toHaveAttribute('aria-pressed', 'true');
+  await history(0, 0);
+  await page.clock.runFor(301);
+  const settled = await recovery();
+  expect(settled.bytes).toBe(await page.getByTestId('project-json').textContent());
+  expect(settled.writes).toBeGreaterThan(0);
+
+  const inspector = page.getByRole('complementary', { name: 'Inspector and wiring', exact: true });
+  const x = inspector.getByRole('spinbutton', { name: 'Split X', exact: true });
+  const y = inspector.getByRole('spinbutton', { name: 'Split Y', exact: true });
+  const submit = inspector.getByRole('button', { name: 'Split / join explicitly', exact: true });
+  await expect(inspector.getByRole('combobox', { name: 'Optional branch from terminal', exact: true })).toHaveValue('');
+  const submitByKeyboard = async () => {
+    await submit.focus();
+    await expect(submit).toBeFocused();
+    await page.keyboard.press('Enter');
+  };
+  // The old coercion would put both attempted points strictly inside the same wire.
+  for (const [xValue, yValue, missing] of [['', '0', x], ['80', '', y]] as const) {
+    await x.fill(xValue);
+    await y.fill(yValue);
+    await submitByKeyboard();
+    await expect(missing).toBeFocused();
+    expect(await missing.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(true);
+    await page.clock.runFor(301);
+    expect(await graph(page)).toEqual(before);
+    await history(0, 0);
+    expect(await recovery()).toEqual(settled);
+  }
+
+  await x.fill('0');
+  await y.fill('0');
+  await submitByKeyboard();
+  await history(1, 0);
+  const after = await graph(page), sheet = before.sheets[0]!, split = after.sheets[0]!;
+  expect(split.junctions).toHaveLength(1);
+  const node = { kind: 'junction', junctionId: split.junctions[0]!.id } as const;
+  const tail = split.wires.find(half => half.id !== wire.id);
+  expect(tail).toBeDefined();
+  const halves = [{ ...wire, to: node }, { id: tail!.id, from: node, to: wire.to, waypoints: [] }];
+  halves.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  expect(after).toEqual({ ...before, revision: before.revision + 1, sheets: [{
+    ...sheet, junctions: [{ id: node.junctionId, position: { x: 0, y: 0 } }], wires: halves,
+  }] });
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({
+    bytes: await page.getByTestId('project-json').textContent(), writes: settled.writes + 1,
+  });
+
+  await button(page, 'Undo (1)').click();
+  await history(0, 1);
+  expect(await graph(page)).toEqual({ ...before, revision: before.revision + 2 });
 });
