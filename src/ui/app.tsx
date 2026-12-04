@@ -15,13 +15,15 @@ import { useCallback, useLayoutEffect, useMemo } from 'react';
 import { detouredWireRoute, planWireRoute, straightWireRoute } from '../core/editor/planners';
 import { wireRouteBasis } from './editor/application';
 import { wireJunctionHit } from './editor/wire-junction';
+import { editorCopy } from './locale/editor-copy';
+import { drawingCopy, drawingNoticeText, type DrawingNotice } from './locale/drawing-copy';
+import { simulationCopy } from './simulation/copy';
+import { partMatches, partTitles } from './locale/parts';
+import { isEditorLanguage, readEditorLanguage, storeEditorLanguage, type EditorLanguage } from './locale/preference';
 import './styles/editor.css';
 
-const titles: Record<string, string> = { 'core.dc.supply': 'DC source', 'core.pushbutton.no': 'NO pushbutton', 'core.pushbutton.nc': 'NC pushbutton (Stop)', 'core.relay.coil': 'Relay coil', 'core.relay.contact.no': 'Relay NO contact', 'core.relay.contact.nc': 'Relay NC contact', 'core.lamp': 'Lamp', [maintainedSwitchId]: 'Maintained ON/OFF switch (SPST)', [selectorControllerId]: 'A/B selector (controller)', [selectorContactId]: 'Linked selector contact (2 terminals)', [timerCoilId]: 'On-delay timer coil (fixed 1 virtual second)', [timedContactId]: 'Timed NO contact (link to timer)', [timedNcContactId]: 'Timed NC contact (link to timer)' };
-const partFamilies = {
-  power: 'Power & lamps', switches: 'Switches & buttons', relays: 'Relays', selectors: 'A/B selection', timers: 'Timers',
-} as const;
-type FamilyId = keyof typeof partFamilies;
+const titles: Readonly<Record<string, string>> = partTitles.en;
+type FamilyId = keyof typeof editorCopy.en.families;
 const familyForPart: Record<DefinitionId, FamilyId> = {
   'core.dc.supply': 'power', 'core.lamp': 'power',
   'core.pushbutton.no': 'switches', 'core.pushbutton.nc': 'switches', [maintainedSwitchId]: 'switches',
@@ -29,7 +31,6 @@ const familyForPart: Record<DefinitionId, FamilyId> = {
   [selectorControllerId]: 'selectors', [selectorContactId]: 'selectors',
   [timerCoilId]: 'timers', [timedContactId]: 'timers', [timedNcContactId]: 'timers',
 };
-const profileNames = { 1: 'Core v1 · 7 parts', 2: 'Expanded v2 · includes maintained switch', 3: 'Expanded v3 · includes A/B selector', 4: 'Expanded v4 · includes fixed on-delay timer', 5: 'Expanded v5 · includes Timed NC contact' } as const;
 const snap = (n: number) => Math.max(-999900, Math.min(999900, Math.round(n / 10) * 10));
 type QuarterTurn = -90 | 90;
 const rotateQuarterTurn = (rotation: Transform['rotation'], delta: QuarterTurn) => ((rotation + delta + 360) % 360) as Transform['rotation'];
@@ -54,6 +55,11 @@ function sameJunctionLeg(a: JunctionPress, b: JunctionPress) {
 export function App({ client: supplied }: { client?: EditorClient }) {
   const [client] = useState(() => supplied ?? createLocalClient());
   const [fileBusy, setFileBusy] = useState(false);
+  const [language, setLanguage] = useState<EditorLanguage>(readEditorLanguage);
+  const [languageNotSaved, setLanguageNotSaved] = useState(false);
+  const copy = editorCopy[language], drawing = drawingCopy[language], partFamilies = copy.families;
+  const titles: Readonly<Record<string, string>> = partTitles[language];
+  useLayoutEffect(() => { document.documentElement.lang = language; }, [language]);
   const [pageDimensionsReplacementEpoch, setPageDimensionsReplacementEpoch] = useState(0);
   const view = useSyncExternalStore(client.subscribe, client.getSnapshot), project = view.design, sheet = project.sheets[0]!;
   const pageWidthInput = useRef<HTMLInputElement>(null), pageHeightInput = useRef<HTMLInputElement>(null);
@@ -71,18 +77,15 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   const families = (Object.keys(partFamilies) as FamilyId[]).map(id => ({ id, label: partFamilies[id], definitions: parts.filter(d => familyForPart[d.id] === id) }))
     .filter(family => family.definitions.length > 0);
   const openFamily = families.find(family => family.id === familyId) ?? families[0];
-  const query = search.trim().toLowerCase();
-  const collapseSearchBoundaries = (text: string) => text.replace(/[-/\s]+/g, ' ').trim();
-  const labelQuery = collapseSearchBoundaries(query);
-  const matchesPart = (id: string) => `${titles[id]} ${id}`.toLowerCase().includes(query)
-    || (labelQuery !== '' && collapseSearchBoundaries((titles[id] ?? '').toLowerCase()).includes(labelQuery));
+  const query = search.trim();
+  const matchesPart = (id: DefinitionId) => partMatches(id, query, language);
   const matches = query ? parts.filter(d => matchesPart(d.id)) : [];
   const missingSwitch = profile === 1 && query && matchesPart(maintainedSwitchId);
   const missingSelector = profile < 3 && query && (matchesPart(selectorControllerId) || matchesPart(selectorContactId));
   const missingTimer = profile < 4 && query && (matchesPart(timerCoilId) || matchesPart(timedContactId));
   const missingTimedNc = profile < 5 && query && matchesPart(timedNcContactId);
   const [position, setPosition] = useState<Point>({ x: 100, y: 100 }), [wireStart, setWireStart] = useState<Endpoint | null>(null);
-  const [notice, setNotice] = useState('Blank project. Choose a palette item, then place on canvas or use Place at coordinates.'), [issues, setIssues] = useState<readonly import('../core/domain/types').Diagnostic[]>([]);
+  const [notice, setNotice] = useState<DrawingNotice>('initial'), [issues, setIssues] = useState<readonly import('../core/domain/types').Diagnostic[]>([]);
   const [inspect, setInspect] = useState(false), [annotation, setAnnotation] = useState('Note');
   const [placementRotation, setPlacementRotation] = useState<Transform['rotation']>(0), [placementMirror, setPlacementMirror] = useState(false);
   const [viewport, setViewport] = useState({ x: 0, y: 0, width: 1000, height: 800 });
@@ -162,11 +165,11 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   ];
   async function send(intent: Intent) {
     const result = await client.dispatch(intent); setIssues(result.diagnostics);
-    if (result.ok) { if (result.selection) setSelection([...result.selection]); setNotice('Edit applied as one undo transaction.'); }
-    else setNotice('Edit rejected; design and history preserved. See diagnostics.');
+    if (result.ok) { if (result.selection) setSelection([...result.selection]); setNotice('applied'); }
+    else setNotice('rejected');
     return result.ok;
   }
-  function cancel() { clearJunctionGesture(); discardRoute(); const pointer = drag.current?.pointerId; drag.current = null; if (pointer !== undefined && svg.current?.hasPointerCapture(pointer)) svg.current.releasePointerCapture(pointer); setTool('select'); setWireStart(null); setPlacementRotation(0); setPlacementMirror(false); drag.current = null; setDragPreview(null); setNotice('Gesture cancelled. No design change.'); }
+  function cancel() { clearJunctionGesture(); discardRoute(); const pointer = drag.current?.pointerId; drag.current = null; if (pointer !== undefined && svg.current?.hasPointerCapture(pointer)) svg.current.releasePointerCapture(pointer); setTool('select'); setWireStart(null); setPlacementRotation(0); setPlacementMirror(false); drag.current = null; setDragPreview(null); setNotice('canceled'); }
   function select(id: string, multi = false) { setTool('select'); setWireStart(null); setSelection(old => multi ? old.includes(id) ? old.filter(x => x !== id) : [...old, id] : [id]); }
   function drawingPoint(event: { clientX: number; clientY: number }): Point | undefined {
     const matrix = svg.current?.getScreenCTM();
@@ -197,20 +200,20 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     try {
       const result = await client.dispatch(request);
       setIssues(result.diagnostics);
-      setNotice(result.ok ? 'Detour removed. Endpoints unchanged. Undo restores the detour.' : 'No detour was removed. Design and history preserved.');
+      setNotice(result.ok ? 'detourRemoved' : 'detourRejected');
     } finally {
       pending.delete(request);
     }
   }
   function cancelRoute() {
-    discardRoute(); routeEdit.current?.focus(); setNotice('Route preview discarded. No route change was applied.');
+    discardRoute(); routeEdit.current?.focus(); setNotice('routeCanceled');
   }
   async function applyRoute() {
     if (!activeRoute || !routeWaypoints) return;
     discardRoute(); wireHeading.current?.focus();
     const result = await client.dispatch({ kind: 'wire-route', ...activeRoute });
     setIssues(result.diagnostics);
-    setNotice(result.ok ? 'Wire route updated. Connections unchanged.' : 'No route change was applied. Start a new preview if the wire is still eligible.');
+    setNotice(result.ok ? 'routeApplied' : 'routeRejected');
   }
   function moveRouteBy(delta: number) {
     if (!activeRoute) return;
@@ -244,11 +247,11 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   }
   function terminal(endpoint: Endpoint) {
     if (view.mode !== 'Editing') return;
-    if (!wireStart) { setWireStart(endpoint); setTool('wire'); setNotice('Wire start selected. Choose another explicit terminal/junction or a dangling point.'); }
+    if (!wireStart) { setWireStart(endpoint); setTool('wire'); setNotice('wireStart'); }
     else { void send({ kind: 'wire', from: wireStart, to: endpoint }).then(ok => { if (ok) { setWireStart(null); setTool('wire'); } }); }
   }
   function transformSelection({ rotationDelta, mirror = false, positionDelta }: { rotationDelta?: QuarterTurn; mirror?: boolean; positionDelta?: Point }) {
-    if (!selection.length || selection.some(id => !sheet.instances.some(i => i.id === id))) { setNotice('Normal transforms support symbol-only selections. Use explicit Replace junction for junction relocation; annotations cannot move.'); return; }
+    if (!selection.length || selection.some(id => !sheet.instances.some(i => i.id === id))) { setNotice('transformUnsupported'); return; }
     const transforms: Record<string, Transform> = Object.create(null) as Record<string, Transform>;
     for (const i of sheet.instances.filter(i => selection.includes(i.id))) transforms[i.id] = {
       position: positionDelta ? { x: i.transform.position.x + positionDelta.x, y: i.transform.position.y + positionDelta.y } : i.transform.position,
@@ -263,7 +266,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   }
   function remove() {
     if (!selection.length) return;
-    if (window.confirm('Remove selected objects? Incident wire ends will become explicitly dangling. Devices are removed only when selected in the device list.')) void send({ kind: 'delete', ids: selection, policy: 'detach' });
+    if (window.confirm(drawing.confirmDelete)) void send({ kind: 'delete', ids: selection, policy: 'detach' });
   }
   function junctionPress(event: ReactMouseEvent<SVGSVGElement>, pointerId: number): JunctionPress | undefined {
     if (!event.isTrusted || event.button !== 0 || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
@@ -370,7 +373,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   const partButtons = (definitions: typeof parts) => <div className="palette">{definitions.map(d => <button key={d.id} aria-pressed={tool === d.id} onClick={() => {
     if (fileBusy || view.mode !== 'Editing') return;
     setTool(d.id); setWireStart(null); setPlacementRotation(0); setPlacementMirror(false);
-    setNotice(`Place ${titles[d.id]}. Pointer or coordinates; Escape cancels.`);
+    setNotice({ part: d.id });
     // The region is not the canvas keyboard target: a repeating Enter must not place a part.
     drawingRegion.current?.focus();
   }}><svg viewBox="-36 -36 72 72" aria-hidden="true"><Glyph instance={{ definition: d }} profile={profile}/></svg><span>{titles[d.id]}</span></button>)}</div>;
@@ -391,52 +394,62 @@ export function App({ client: supplied }: { client?: EditorClient }) {
       }
       else if (event.key === 'Delete') { event.preventDefault(); remove(); }
       else if (event.key.toLowerCase() === 'v') cancel();
-      else if (event.key.toLowerCase() === 'w') { setTool('wire'); setNotice('Choose a terminal using the terminal list or canvas.'); }
+      else if (event.key.toLowerCase() === 'w') { setTool('wire'); setNotice('wireShortcut'); }
       else if (event.key === 'Enter' && tool !== 'select') { event.preventDefault(); void place(position); }
       else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) { event.preventDefault(); setPosition(p => ({ x: snap(p.x + (event.key === 'ArrowRight' ? 10 : event.key === 'ArrowLeft' ? -10 : 0)), y: snap(p.y + (event.key === 'ArrowDown' ? 10 : event.key === 'ArrowUp' ? -10 : 0)) })); }
     }
   }}>
     <header className="project-bar">
-      <div className="project-identity"><h1>Independent Circuit Editor</h1><strong>{project.title}</strong><p>{profileNames[profile]}</p>{profile < 5 && <p className="muted">Older profile · supported in this release; no conversion.</p>}<p data-testid="design-status">{view.dirty ? 'Unsaved changes' : 'Content baseline unchanged'} · revision {project.revision}</p></div>
-      <nav className="section-links" aria-label="Editor sections"><a href="#build">Build</a><a href="#drawing">Drawing</a><a href="#inspector">Inspector</a></nav>
-      <FilePanel client={client} lock={lockFiles} replaced={() => { cancel(); setSelection([]); setIssues([]); setViewport(circuitViewport(client.getSnapshot().design)); setPageDimensionsReplacementEpoch(epoch => epoch + 1); }}/>
-      <SimulationControls client={client} view={view} busy={fileBusy} actuation={actuation}/>
+      <div className="project-identity">
+        <h1 lang="en">Independent Circuit Editor</h1><strong>{project.title}</strong><p>{copy.profileNames[profile]}</p>
+        {profile < 5 && <p className="muted">{copy.olderProfile}</p>}
+        <p data-testid="design-status">{copy.designStatus(view.dirty, project.revision)}</p>
+        <label className="editor-language">{copy.language}<select value={language} disabled={fileBusy} onChange={event => {
+          const next = event.target.value;
+          if (fileBusy || !isEditorLanguage(next)) return;
+          setLanguage(next);
+          setLanguageNotSaved(!storeEditorLanguage(next));
+        }}><option value="en" lang="en">English</option><option value="es" lang="es">Español</option></select></label>
+        {languageNotSaved && <p role="status">{copy.languageNotSaved}</p>}
+        {drawing.fallback && <p>{drawing.fallback}</p>}
+      </div>
+      <nav className="section-links" aria-label={copy.sections}><a href="#build">{copy.build}</a><a href="#drawing">{copy.drawing}</a><a href="#inspector">{copy.inspector}</a></nav>
+      <FilePanel client={client} language={language} lock={lockFiles} replaced={() => { cancel(); setSelection([]); setIssues([]); setViewport(circuitViewport(client.getSnapshot().design)); setPageDimensionsReplacementEpoch(epoch => epoch + 1); }}/>
+      <SimulationControls client={client} view={view} busy={fileBusy} actuation={actuation} language={language}/>
     </header>
     <div className="workspace authoring" inert={fileBusy}>
-      <aside id="build" className="palette-panel" aria-label="Palette and objects" tabIndex={-1}><fieldset disabled={view.mode !== 'Editing'}>
-        <h2>Build</h2>
+      <aside id="build" className="palette-panel" aria-label={copy.palette} tabIndex={-1}><fieldset disabled={view.mode !== 'Editing'}>
+        <h2>{copy.build}</h2>
         <div className="palette-search">
-          <label>Find a part<input ref={searchInput} value={search} onChange={e => setSearch(e.target.value)}/></label>
-          <button type="button" disabled={!search} onClick={() => { setSearch(''); searchInput.current?.focus(); }}>Clear search</button>
+          <label>{copy.findPart}<input ref={searchInput} value={search} onChange={e => setSearch(e.target.value)}/></label>
+          <button type="button" disabled={!search} onClick={() => { setSearch(''); searchInput.current?.focus(); }}>{copy.clearSearch}</button>
         </div>
         <section className="build-tools" aria-labelledby="build-tools-heading">
-          <h3 id="build-tools-heading">Drawing tools</h3>
-          <button aria-pressed={tool === 'junction'} onClick={() => setTool('junction')}>Junction tool</button><button aria-pressed={tool === 'text'} onClick={() => setTool('text')}>Text tool</button>
-          {tool === 'text' && <label>Annotation text<input value={annotation} onChange={e => setAnnotation(e.target.value)} /></label>}
+          <h3 id="build-tools-heading">{copy.drawingTools}</h3>
+          <button aria-pressed={tool === 'junction'} onClick={() => setTool('junction')}>{copy.junctionTool}</button><button aria-pressed={tool === 'text'} onClick={() => setTool('text')}>{copy.textTool}</button>
+          {tool === 'text' && <label>{copy.annotationText}<input value={annotation} onChange={e => setAnnotation(e.target.value)} /></label>}
         </section>
         <div className="object-browser">
-          <h3>Objects ({sheet.instances.length} symbols)</h3>
-          <details><summary>Object list</summary>
-            <p className="muted">Checkboxes add to selection. Symbol and device removal are separate.</p>
+          <h3>{copy.objects(sheet.instances.length)}</h3>
+          <details><summary>{copy.objectList}</summary>
+            <p className="muted">{copy.objectHelp}</p>
             <ul className="objects">{[...sheet.instances, ...sheet.junctions, ...sheet.wires, ...sheet.annotations].map((object, n) => {
-              const i = sheet.instances.find(i => i.id === object.id), label = i ? `${project.devices.find(d => d.id === i.deviceId)?.name ?? 'Unassigned'} · ${titles[i.definition.id]}` : sheet.junctions.includes(object as never) ? `Junction ${sheet.junctions.findIndex(j => j.id === object.id) + 1}` : sheet.wires.includes(object as never) ? `Wire ${sheet.wires.findIndex(w => w.id === object.id) + 1}` : `Text ${n + 1}`;
-              return <li key={object.id}><input type="checkbox" aria-label={`Select ${label}`} checked={selection.includes(object.id)} onChange={() => select(object.id, true)} /><button aria-pressed={selection.includes(object.id)} onClick={() => select(object.id)}>{label}</button></li>;
+              const i = sheet.instances.find(i => i.id === object.id), label = i ? `${project.devices.find(d => d.id === i.deviceId)?.name ?? copy.unassigned} · ${titles[i.definition.id]}` : sheet.junctions.includes(object as never) ? `${copy.junction} ${sheet.junctions.findIndex(j => j.id === object.id) + 1}` : sheet.wires.includes(object as never) ? `${copy.wire} ${sheet.wires.findIndex(w => w.id === object.id) + 1}` : `${copy.text} ${n + 1}`;
+              return <li key={object.id}><input type="checkbox" aria-label={copy.selectObject(label)} checked={selection.includes(object.id)} onChange={() => select(object.id, true)} /><button aria-pressed={selection.includes(object.id)} onClick={() => select(object.id)}>{label}</button></li>;
             })}</ul>
           </details>
-          <details><summary>Shared devices</summary><ul className="objects">{project.devices.map(d => <li key={d.id}><button onClick={() => setSelection(sheet.instances.filter(i => i.deviceId === d.id).map(i => i.id))}>Linked symbols for {d.name}</button><button onClick={() => setSelection([d.id])}>Device {d.name}</button></li>)}</ul></details>
+          <details><summary>{copy.sharedDevices}</summary><ul className="objects">{project.devices.map(d => <li key={d.id}><button onClick={() => setSelection(sheet.instances.filter(i => i.deviceId === d.id).map(i => i.id))}>{copy.linkedSymbols(d.name)}</button><button onClick={() => setSelection([d.id])}>{copy.device} {d.name}</button></li>)}</ul></details>
         </div>
         <section className="part-browser" aria-labelledby="parts-heading">
-          <h3 id="parts-heading">Parts to place</h3>
-          <p className="muted">Choose a part, then place repeatedly.</p>
-          <p className="part-search-status muted" aria-live="polite" aria-atomic="true">{query && !matches.length ? 'No matching parts in this profile.' : ''}</p>
+          <h3 id="parts-heading">{copy.partsToPlace}</h3>
+          <p className="muted">{copy.partsHelp}</p>
+          <p className="part-search-status muted" aria-live="polite" aria-atomic="true">{query && !matches.length ? copy.noMatches : ''}</p>
           {(missingSwitch || missingSelector || missingTimer || missingTimedNc) && <p className="muted">
-            {missingSwitch && 'The maintained switch is available in v2, v3, v4 and v5. '}
-            {missingSelector && 'A/B selector parts are available in v3, v4 and v5. '}
-            {missingTimer && 'The on-delay timer coil and Timed NO contact are available in v4 and v5. '}
-            {missingTimedNc && 'The Timed NC contact is available only in v5. '}
-            Choose New for a separate Expanded v5 design. This replaces this tab’s design without converting it.
-            Save or verify a downloaded copy of your current design first. Download is not confirmation.
-            For unsaved or unconfirmed work, New asks you to Save, Discard, or Cancel.
+            {missingSwitch && copy.switchProfile}
+            {missingSelector && copy.selectorProfile}
+            {missingTimer && copy.timerProfile}
+            {missingTimedNc && copy.timedNcProfile}
+            {copy.separateProfile}
           </p>}
           {query ? partButtons(matches) : families.map(family => {
             const open = family === openFamily, panelId = `part-family-${family.id}`;
@@ -447,22 +460,22 @@ export function App({ client: supplied }: { client?: EditorClient }) {
           })}
         </section>
       </fieldset></aside>
-      <section ref={drawingRegion} id="drawing" className="drawing" aria-label="Drawing workspace" tabIndex={-1}>
-        <nav className="canvas-tools" aria-label="Drawing tools">
-          <a className="back-to-build" href="#build">Back to Build</a>
-          <button aria-pressed={tool === 'select'} onClick={cancel}>Select / Cancel (Escape)</button>
-          <button aria-pressed={tool === 'wire'} disabled={view.mode !== 'Editing'} onClick={() => { setTool('wire'); setWireStart(null); setNotice('Wire tool: choose two explicit terminals. Escape cancels.'); }}>Wire (W)</button>
+      <section ref={drawingRegion} id="drawing" className="drawing" aria-label={drawing.workspace} tabIndex={-1}>
+        <nav className="canvas-tools" aria-label={drawing.drawingTools}>
+          <a className="back-to-build" href="#build">{drawing.back}</a>
+          <button aria-pressed={tool === 'select'} onClick={cancel}>{drawing.select}</button>
+          <button aria-pressed={tool === 'wire'} disabled={view.mode !== 'Editing'} onClick={() => { setTool('wire'); setWireStart(null); setNotice('wireTool'); }}>{drawing.wire}</button>
           {view.mode === 'Editing' && placement && <>
-            <button disabled={fileBusy} onClick={() => setPlacementRotation(r => rotateQuarterTurn(r, -90))}>Rotate preview left</button>
-            <button disabled={fileBusy} onClick={() => setPlacementRotation(r => rotateQuarterTurn(r, 90))}>Rotate preview right</button>
+            <button disabled={fileBusy} onClick={() => setPlacementRotation(r => rotateQuarterTurn(r, -90))}>{drawing.rotateLeft}</button>
+            <button disabled={fileBusy} onClick={() => setPlacementRotation(r => rotateQuarterTurn(r, 90))}>{drawing.rotateRight}</button>
           </>}
           <span className="tool-divider"/>
-          <button onClick={() => setViewport(v => ({ ...v, width: Math.max(100, v.width / 1.25), height: Math.max(80, v.height / 1.25) }))}>Zoom in</button>
-          <button onClick={() => setViewport(v => ({ ...v, width: Math.min(2000000, v.width * 1.25), height: Math.min(1600000, v.height * 1.25) }))}>Zoom out</button>
-          <button onClick={fitCircuit}>Fit circuit</button>
-          <span className="tool-hint">{view.mode === 'Editing' ? 'Explicit terminals only' : sheet.instances.some(i => i.definition.id === selectorControllerId) ? 'A/B selectors: see Simulation' : sheet.instances.some(i => i.definition.id === maintainedSwitchId) ? 'Maintained switches: see Simulation' : 'Hold drawn Start / Stop'}</span>
+          <button onClick={() => setViewport(v => ({ ...v, width: Math.max(100, v.width / 1.25), height: Math.max(80, v.height / 1.25) }))}>{drawing.zoomIn}</button>
+          <button onClick={() => setViewport(v => ({ ...v, width: Math.min(2000000, v.width * 1.25), height: Math.min(1600000, v.height * 1.25) }))}>{drawing.zoomOut}</button>
+          <button onClick={fitCircuit}>{drawing.fit}</button>
+          <span className="tool-hint">{view.mode === 'Editing' ? drawing.terminals : sheet.instances.some(i => i.definition.id === selectorControllerId) ? drawing.selectors : sheet.instances.some(i => i.definition.id === maintainedSwitchId) ? drawing.switches : drawing.hold}</span>
         </nav>
-        <svg ref={svg} data-canvas="true" role="img" aria-label="Circuit drawing canvas" tabIndex={0} viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`} onDragStart={event => event.preventDefault()}
+        <svg ref={svg} data-canvas="true" role="img" aria-label={drawing.canvas} tabIndex={0} viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`} onDragStart={event => event.preventDefault()}
           onPointerDownCapture={junctionDown} onPointerMoveCapture={junctionMoved} onPointerUpCapture={junctionUp}
           onClickCapture={junctionClick} onDoubleClickCapture={junctionDoubleClick} onPointerLeave={clearJunctionGesture}
           onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={event => {
@@ -483,7 +496,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
               const b = getDefinition(i.definition.id, i.definition.version, project.modelSet.version)!.designer.bounds;
               const operational = (view.mode === 'Running' || view.mode === 'Paused') && getDefinition(i.definition.id, i.definition.version, project.modelSet.version)!.actions.includes('press');
               const state = view.mode !== 'Editing' ? projectGlyph(i, view.runtime) : undefined;
-              return <g data-state={view.runtime?.live.filter(o => o.target.kind === 'instance' && o.target.id === i.id).map(o => `${o.observable}:${o.value.quality === 'known' ? o.value.value : o.value.quality}`).join(' ')} data-instance={i.id} role={operational ? 'button' : undefined} aria-label={operational ? `Operate ${project.devices.find(d => d.id === i.deviceId)?.name ?? i.id}` : undefined} tabIndex={operational ? 0 : undefined} className={selection.includes(i.id) ? 'selected' : ''} {...(operational ? actuation.bind<SVGGElement>(i.id, 'canvas') : { onPointerDown: (e: ReactPointerEvent<SVGGElement>) => { if (view.mode !== 'Editing') { e.stopPropagation(); select(i.id); } else startDrag(e, i); } })}><rect x={b.min.x} y={b.min.y} width={b.max.x - b.min.x} height={b.max.y - b.min.y} fill="transparent" stroke={selection.includes(i.id) ? 'currentColor' : 'none'} strokeDasharray="4 2"/>{state ? <Glyph instance={i} profile={profile} state={state}/> : drawing}</g>;
+              return <g data-state={view.runtime?.live.filter(o => o.target.kind === 'instance' && o.target.id === i.id).map(o => `${o.observable}:${o.value.quality === 'known' ? o.value.value : o.value.quality}`).join(' ')} data-instance={i.id} role={operational ? 'button' : undefined} aria-label={operational ? simulationCopy[language].operate(project.devices.find(d => d.id === i.deviceId)?.name ?? i.id) : undefined} tabIndex={operational ? 0 : undefined} className={selection.includes(i.id) ? 'selected' : ''} {...(operational ? actuation.bind<SVGGElement>(i.id, 'canvas') : { onPointerDown: (e: ReactPointerEvent<SVGGElement>) => { if (view.mode !== 'Editing') { e.stopPropagation(); select(i.id); } else startDrag(e, i); } })}><rect x={b.min.x} y={b.min.y} width={b.max.x - b.min.x} height={b.max.y - b.min.y} fill="transparent" stroke={selection.includes(i.id) ? 'currentColor' : 'none'} strokeDasharray="4 2"/>{state ? <Glyph instance={i} profile={profile} state={state}/> : drawing}</g>;
             },
             port: (i, port, drawing) => <g data-potential={view.runtime?.electrical?.nets.find(n => n.nodeIds.includes(terminalKey(i.id, port)))?.potential} onPointerDown={e => { e.stopPropagation(); terminal({ kind: 'port', instanceId: i.id, portId: port }); }}>{drawing}<title>{`${presentationText(project.devices.find(d => d.id === i.deviceId)?.name ?? 'Unassigned')} ${port}: ${connected(i.id, port)} wires`}</title></g>,
             junction: (j, drawing) => <g className={selection.includes(j.id) ? 'selected' : ''} onPointerDown={e => { e.stopPropagation(); if (tool === 'wire') terminal({ kind: 'junction', junctionId: j.id }); else select(j.id, e.shiftKey); }}>{drawing}<title>{`Explicit junction ${j.id}`}</title></g>,
@@ -500,13 +513,15 @@ export function App({ client: supplied }: { client?: EditorClient }) {
           {tool !== 'select' && <g pointerEvents="none" opacity=".65">{placement && <g transform={`translate(${position.x} ${position.y}) rotate(${placementRotation}) scale(${placementMirror ? -1 : 1} 1)`}><Glyph instance={{ definition: placement }} profile={profile}/></g>}<circle cx={position.x} cy={position.y} r="12" fill="none" stroke="#005ca5"/><path d={`M ${position.x - 18} ${position.y} H ${position.x + 18} M ${position.x} ${position.y - 18} V ${position.y + 18}`} stroke="#005ca5"/>{wireStart && (() => { const a = endpointPosition(sheet, wireStart, profile); return a && <polyline points={`${a.x},${a.y} ${position.x},${a.y} ${position.x},${position.y}`} fill="none" stroke="#005ca5" strokeDasharray="5 3"/>; })()}</g>}
         </svg>
 
-        {!sheet.instances.length && !sheet.annotations.length && !sheet.wires.length && !sheet.junctions.length && <div className="blank-canvas"><strong>Your circuit starts here</strong><p><span>Choose a part in Build.</span><br/>Place repeatedly; Escape returns to Select.</p>{view.mode === 'Editing' && <p>Or explore a working circuit: More files → Load example.</p>}<span>Own-format · ideal 24 V DC</span></div>}
-        <div className="drawing-status"><p role="status">{notice}</p><span>Tool: {titles[tool] ?? tool}{placement && ` · ${placementRotation}°${placementMirror ? ' mirrored' : ''}`} · Selected {selection.length}</span></div>
+        {!sheet.instances.length && !sheet.annotations.length && !sheet.wires.length && !sheet.junctions.length && <div className="blank-canvas"><strong>{drawing.blankTitle}</strong><p><span>{drawing.blankChoose}</span><br/>{drawing.blankPlace}</p>{view.mode === 'Editing' && <p>{drawing.blankExample}</p>}<span>{drawing.ideal}</span></div>}
+        <div className="drawing-status"><p role="status">{drawingNoticeText(language, notice)}</p><span>{drawing.tool}: {tool === 'select' || tool === 'wire' || tool === 'junction' || tool === 'text' ? drawing.tools[tool] : titles[tool] ?? tool}{placement && ` · ${placementRotation}°${placementMirror ? ` ${drawing.mirrored}` : ''}`} · {drawing.selected} {selection.length}</span></div>
       </section>
-      <aside id="inspector" className="inspector-panel" aria-label="Inspector and wiring" tabIndex={-1}>
-        <SimulationPanel client={client} view={view} select={setSelection} actuation={actuation} missingDcSource={missingDcSource} unassignedRelayContacts={unassignedRelayContacts} unassignedSelectorContacts={unassignedSelectorContacts} unassignedTimers={unassignedTimers} timerOwnerIssues={timerOwnerIssues}/>
-        <fieldset disabled={view.mode !== 'Editing'} className="selection-inspector"><h2>Selection inspector</h2>
-        {!selection.length && <div className="selection-hint"><h3>Select a symbol</h3><p>Choose a symbol on the drawing or in Objects to edit its label, binding and presentation.</p><p className="muted">Wire from terminal to terminal. Crossings never join automatically.</p></div>}
+      <aside id="inspector" className="inspector-panel" aria-label={drawing.inspector} tabIndex={-1}>
+        <SimulationPanel client={client} view={view} select={setSelection} actuation={actuation} language={language} missingDcSource={missingDcSource} unassignedRelayContacts={unassignedRelayContacts} unassignedSelectorContacts={unassignedSelectorContacts} unassignedTimers={unassignedTimers} timerOwnerIssues={timerOwnerIssues}/>
+        <fieldset disabled={view.mode !== 'Editing'} className="selection-inspector"><h2>{drawing.selection}</h2>
+        {!selection.length && <div className="selection-hint"><h3>{drawing.selectSymbol}</h3><p>{drawing.selectHint}</p><p className="muted">{drawing.crossingHint}</p></div>}
+        {drawing.englishInspector && <p className="muted">{drawing.englishInspector}</p>}
+        <div lang="en">
         {selection.length > 1 && <p>Multiple selection: transforms support symbols only. Copy supports symbols, wires and junctions. Annotations cannot move/copy.</p>}
         {current && <InstanceInspector key={`${current.id}:${project.revision}`} instance={current} project={project} send={send} select={setSelection}/>}
         {junction && <form onSubmit={e => { const d = form(e); void send({ kind: 'relocate', id: junction.id, position: { x: number(d, 'x'), y: number(d, 'y') } }); }}><p>Junction ID: <code>{junction.id}</code>. Explicit relocation replaces its ID and remaps all incident wire ends. Undo restores the original.</p><label>Junction X<input name="x" type="number" defaultValue={junction.position.x}/></label><label>Junction Y<input name="y" type="number" defaultValue={junction.position.y}/></label><button>Replace junction at position</button></form>}
@@ -543,32 +558,32 @@ export function App({ client: supplied }: { client?: EditorClient }) {
           <form onSubmit={e => { const d = form(e), endpoint = endpointSelect(String(d.get('endpoint'))); if (endpoint) void send({ kind: 'join', wireId: selectedWire.id, side: d.get('side') as 'from' | 'to', endpoint }); }}><label>Wire end<select name="side"><option>from</option><option>to</option></select></label><label>Join endpoint<select name="endpoint">{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label><button>Join selected wire end</button></form>
           <button onClick={() => void send({ kind: 'detach', wireId: selectedWire.id, side: 'from' })}>Detach from end</button><button onClick={() => void send({ kind: 'detach', wireId: selectedWire.id, side: 'to' })}>Detach to end</button>
         </section>}
-        </details><details><summary>Page dimensions</summary><form onSubmit={e => { const d = form(e); void send({ kind: 'apply', operations: [{ op: 'page.replace', sheetId: sheet.id, page: { width: number(d, 'width'), height: number(d, 'height'), unit: 'du' } }] }); }}><label>Page width<input ref={pageWidthInput} name="width" type="number" defaultValue={sheet.page.width}/></label><label>Page height<input ref={pageHeightInput} name="height" type="number" defaultValue={sheet.page.height}/></label><button>Apply page</button></form></details>
+        </details></div><details><summary>{drawing.page}</summary><form onSubmit={e => { const d = form(e); void send({ kind: 'apply', operations: [{ op: 'page.replace', sheetId: sheet.id, page: { width: number(d, 'width'), height: number(d, 'height'), unit: 'du' } }] }); }}><label>{drawing.pageWidth}<input ref={pageWidthInput} name="width" type="number" defaultValue={sheet.page.width}/></label><label>{drawing.pageHeight}<input ref={pageHeightInput} name="height" type="number" defaultValue={sheet.page.height}/></label><button>{drawing.applyPage}</button></form></details>
 
-        {selection.length > 0 && <fieldset className="selection-actions" disabled={view.mode !== 'Editing'}>
+        {selection.length > 0 && <fieldset lang="en" className="selection-actions" disabled={view.mode !== 'Editing'}>
           <button onClick={() => transformSelection({ rotationDelta: -90 })}>Rotate left 90°</button>
           <button onClick={() => transformSelection({ rotationDelta: 90 })}>Rotate right 90°</button>
-          <button onClick={mirrorX}>Mirror X</button><button disabled={!selection.length} onClick={() => void send({ kind: 'copy', ids: selection })}>Duplicate independent</button><button disabled={!selection.length} onClick={remove}>Delete selection</button>
+          <button onClick={mirrorX}>Mirror X</button><button disabled={!selection.length} onClick={() => void send({ kind: 'copy', ids: selection })}>Duplicate independent</button><button disabled={!selection.length} lang={language} onClick={remove}>{drawing.deleteSelection}</button>
         </fieldset>}
         </fieldset>
-        <details className="advanced-workspace"><summary>Advanced workspace</summary>
-          <h3>Exact placement</h3>
-        <fieldset className="coordinates" disabled={view.mode !== 'Editing'}><label>Cursor X<input type="number" step="10" value={position.x} onChange={e => setPosition(p => ({ ...p, x: Number(e.target.value) }))} /></label><label>Cursor Y<input type="number" step="10" value={position.y} onChange={e => setPosition(p => ({ ...p, y: Number(e.target.value) }))} /></label><button disabled={tool === 'select' || tool === 'wire' && !wireStart} onClick={() => void place(position)}>Place at coordinates</button></fieldset>
+        <details className="advanced-workspace"><summary>{drawing.advanced}</summary>
+          <h3>{drawing.exact}</h3>
+        <fieldset className="coordinates" disabled={view.mode !== 'Editing'}><label>{drawing.cursorX}<input type="number" step="10" value={position.x} onChange={e => setPosition(p => ({ ...p, x: Number(e.target.value) }))} /></label><label>{drawing.cursorY}<input type="number" step="10" value={position.y} onChange={e => setPosition(p => ({ ...p, y: Number(e.target.value) }))} /></label><button disabled={tool === 'select' || tool === 'wire' && !wireStart} onClick={() => void place(position)}>{drawing.place}</button></fieldset>
 
-          <div className="pan-controls" aria-label="Pan controls">{(['left', 'right', 'up', 'down'] as const).map(dir => <button key={dir} onClick={() => setViewport(v => ({ ...v, x: v.x + (dir === 'left' ? -100 : dir === 'right' ? 100 : 0), y: v.y + (dir === 'up' ? -100 : dir === 'down' ? 100 : 0) }))}>Pan {dir}</button>)}</div>
-          <button onClick={() => setViewport({ x: -40, y: -40, width: sheet.page.width + 80, height: sheet.page.height + 80 })}>Fit page</button>
-          <fieldset disabled={view.mode !== 'Editing'}><button onClick={() => transformSelection({ positionDelta: { x: 10, y: 0 } })}>Move right 10</button></fieldset>
-          <details><summary>History and project data</summary><p>History trimmed: {view.history.trimmed}</p><button onClick={() => setInspect(!inspect)}>Inspect project JSON</button>{inspect && <pre data-testid="project-json">{client.inspect()}</pre>}</details>
-          <details><summary>Keyboard and scope</summary><p>Canvas V/W, arrows/Enter and Escape; Ctrl/Cmd+Z / Shift+Z. Canvas R rotates the placement preview clockwise while placing a part; otherwise it rotates selected symbols clockwise. Run: hold drawn pushbuttons with pointer, Space or Enter. Ports never actuate. Only applied forms are saved. Editing strokes are not potentials; Run uses the dedicated worker. Independent IEC-style glyphs, not standards certification.</p></details>
+          <div className="pan-controls" aria-label={drawing.pan}>{(['left', 'right', 'up', 'down'] as const).map(dir => <button key={dir} onClick={() => setViewport(v => ({ ...v, x: v.x + (dir === 'left' ? -100 : dir === 'right' ? 100 : 0), y: v.y + (dir === 'up' ? -100 : dir === 'down' ? 100 : 0) }))}>{drawing.directions[dir]}</button>)}</div>
+          <button onClick={() => setViewport({ x: -40, y: -40, width: sheet.page.width + 80, height: sheet.page.height + 80 })}>{drawing.fitPage}</button>
+          <fieldset disabled={view.mode !== 'Editing'}><button onClick={() => transformSelection({ positionDelta: { x: 10, y: 0 } })}>{drawing.moveRight}</button></fieldset>
+          <details><summary>{drawing.projectData}</summary><p>{drawing.trimmed}: {view.history.trimmed}</p><button onClick={() => setInspect(!inspect)}>{drawing.inspectJson}</button>{inspect && <pre data-testid="project-json">{client.inspect()}</pre>}</details>
+          <details><summary>{drawing.keyboard}</summary><p>{drawing.keyboardHelp}</p></details>
         </details>
-        <details className="diagnostics" open={issues.length > 0}><summary>Diagnostics / preflight ({issues.length + preflight.length})</summary>{issues.map((d, n) => <p role="alert" key={n}><button onClick={() => setSelection([...d.objectIds])}>{d.code}: {d.message} {d.objectIds.join(', ')}</button></p>)}<p>No electrical solve in preflight.</p>{preflight.map((d, n) => <p key={n}><button onClick={() => setSelection([...d.objectIds])}>{d.code}: {d.message} {d.objectIds.join(', ')}</button></p>)}</details>
+        <details className="diagnostics" open={issues.length > 0}><summary>{drawing.diagnostics} ({issues.length + preflight.length})</summary>{issues.map((d, n) => <p role="alert" key={n} lang="en"><button onClick={() => setSelection([...d.objectIds])}>{d.code}: {d.message} {d.objectIds.join(', ')}</button></p>)}<p>{drawing.diagnosticDetail}</p>{preflight.map((d, n) => <p key={n} lang="en"><button onClick={() => setSelection([...d.objectIds])}>{d.code}: {d.message} {d.objectIds.join(', ')}</button></p>)}</details>
       </aside>
     </div>
-    <footer className="history-bar"><nav aria-label="History"><button disabled={fileBusy || view.mode !== 'Editing' || !view.history.undoCount} onClick={() => void send({ kind: 'undo' })}>Undo ({view.history.undoCount})</button><button disabled={fileBusy || view.mode !== 'Editing' || !view.history.redoCount} onClick={() => void send({ kind: 'redo' })}>Redo ({view.history.redoCount})</button></nav><span>{view.mode === 'Editing' ? 'DESIGN · applied changes only' : 'LIVE · acknowledged worker state'} · Potential is not current</span>
-      <span>Educational simulation · ideal 24 V DC · Not for real electrical installations.</span>
+    <footer className="history-bar"><nav aria-label={drawing.history}><button disabled={fileBusy || view.mode !== 'Editing' || !view.history.undoCount} onClick={() => void send({ kind: 'undo' })}>{drawing.undo} ({view.history.undoCount})</button><button disabled={fileBusy || view.mode !== 'Editing' || !view.history.redoCount} onClick={() => void send({ kind: 'redo' })}>{drawing.redo} ({view.history.redoCount})</button></nav><span>{view.mode === 'Editing' ? drawing.editing : drawing.live} · {drawing.potential}</span>
+      <span>{drawing.safety}</span>
       <span>
-        <a href="https://github.com/Xuaps/independent-circuit-editor/issues" target="_blank" rel="noopener noreferrer" aria-describedby="issue-report-note">Report an issue on GitHub</a>{' '}
-        <span id="issue-report-note">Posts are public. A GitHub account is needed to post or comment. Your drawing isn’t attached.</span>
+        <a href="https://github.com/Xuaps/independent-circuit-editor/issues" target="_blank" rel="noopener noreferrer" aria-describedby="issue-report-note">{drawing.reportIssue}</a>{' '}
+        <span id="issue-report-note">{drawing.issueNote}</span>
       </span>
     </footer>
   </main>;
