@@ -8,7 +8,7 @@ This project is not CADe_SIMU, is not a compatible replacement, and does not imp
 
 To follow the English menu labels and typed prompt choices below, select **English** in the project header’s **Editor language** menu (labeled **Idioma del editor** in Spanish). **Español** is available for supported editor controls; lesson text may remain in English, and native file dialogs may use your browser or system language. If a replacement prompt is unclear, cancel rather than discard your work.
 
-Open the [public preview](https://circuits.xuaps.com/). If a simulation is running, choose **Stop simulation** first. Loading a lesson replaces the drawing in this tab. To keep your work, finish **Save** or use **Download copy**, then check that the saved or downloaded file reopens. Only applied edits are included.
+Open the [public preview](https://circuits.xuaps.com/). If a simulation is running, choose **Stop simulation** first. Loading a lesson replaces the drawing in this tab. To keep your work, finish **Save** or use **Download copy**, then check that the saved or downloaded file reopens. Only applied edits are included. **Export design SVG** and **Design print preview** are for static handouts, not circuit project JSON you can reopen and edit.
 
 **Parts to place** follows the open project’s profile, shown near the title. Use each lesson in its own profile. To start fresh instead, choose **New**: it replaces the drawing in this tab with a separate blank **Expanded v5** project, not an upgrade of the lesson. Finish **Save** or verify a reopened copy first if you need to keep your work. If prompted and unsure, choose **Cancel**.
 
