@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 
 type CheckStatus = 'idle' | 'checking' | 'complete' | 'unavailable';
+type OfflineStatus = { kind: 'pending' | 'ready' } | { kind: 'unavailable'; detail: string };
 
 export function useEditorUpdate() {
-  const [offline, setOffline] = useState('Offline cache not ready');
+  const [offline, setOffline] = useState<OfflineStatus>({ kind: 'pending' });
   const [updateReady, setUpdateReady] = useState(false);
   const [checkStatus, setCheckStatus] = useState<CheckStatus>('idle');
   const checkRegistration = useRef<(() => Promise<void>) | null>(null);
@@ -30,7 +31,7 @@ export function useEditorUpdate() {
     }
 
     function reportOfflineReady() {
-      if (offlineReady && container.controller) setOffline('Offline ready — cached production assets; updates activate after all tabs close');
+      if (offlineReady && container.controller) setOffline({ kind: 'ready' });
     }
 
     function controllerChanged() {
@@ -65,7 +66,7 @@ export function useEditorUpdate() {
         offlineReady = true;
         reportOfflineReady();
       }
-    }).catch(error => { if (alive) setOffline(`Offline cache unavailable: ${String(error)}`); });
+    }).catch(error => { if (alive) setOffline({ kind: 'unavailable', detail: String(error) }); });
 
     return () => {
       alive = false;

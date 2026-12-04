@@ -338,6 +338,60 @@ test('the installed production editor opens and runs the timed changeover lesson
   expect(await graph(page)).toEqual(lesson);
 });
 
+test('built editor switches to Spanish offline and reloads that preference with the exact recovery draft', async ({ page, context }) => {
+  const languageKey = 'independent-circuit:language:v1', draftKey = 'independent-circuit:recovery:v1';
+  const english = page.getByRole('combobox', { name: 'Editor language', exact: true });
+  const spanish = page.getByRole('combobox', { name: 'Idioma del editor', exact: true });
+  await page.goto('/');
+  await expect(english).toHaveValue('en');
+  await expect.poll(() => page.evaluate(async () => {
+    const active = (await navigator.serviceWorker.getRegistration('/'))?.active;
+    return active?.state === 'activated' && active === navigator.serviceWorker.controller;
+  })).toBe(true);
+  await context.setOffline(true);
+  try {
+    await english.selectOption('es');
+    await expect(spanish).toHaveValue('es');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+    expect(await page.evaluate(key => localStorage.getItem(key), languageKey)).toBe('es');
+    await page.locator('.file-feedback > summary').click();
+    await expect(page.getByText('Listo sin conexión', { exact: false })).toBeVisible();
+    await page.locator('.file-feedback > summary').click();
+    await page.getByRole('button', { name: 'Lámpara', exact: true }).click();
+    const openInspector = async () => {
+      await page.getByText('Área de trabajo avanzada', { exact: true }).click();
+      await page.getByText('Historial y datos del proyecto', { exact: true }).click();
+      await page.getByRole('button', { name: 'Inspeccionar JSON del proyecto', exact: true }).click();
+    };
+    await openInspector();
+    await page.getByRole('button', { name: 'Colocar en coordenadas', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Objetos (1 símbolo)', exact: true })).toBeVisible();
+    const project = await graph(page);
+    const recoveryBytes = () => page.evaluate(key => localStorage.getItem(key), draftKey);
+    await expect.poll(async () => JSON.parse((await recoveryBytes()) ?? 'null')).toEqual(project);
+    const stored = await recoveryBytes();
+
+    const answerUnload = (dialog: import('@playwright/test').Dialog) => dialog.type() === 'beforeunload' ? dialog.accept() : dialog.dismiss();
+    page.on('dialog', answerUnload);
+    try {
+      const reload = await page.reload();
+      expect(reload?.fromServiceWorker()).toBe(true);
+    } finally { page.off('dialog', answerUnload); }
+    await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+    const modal = page.getByRole('dialog', { name: 'Recupera tu diseño sin guardar', exact: true });
+    await expect(modal).toBeVisible();
+    await expect(page.locator('.editor-language select')).toBeDisabled();
+    expect(await recoveryBytes()).toBe(stored);
+    await modal.getByRole('button', { name: 'Restaurar recuperación', exact: true }).click();
+    await expect(modal).toBeHidden();
+    await expect(spanish).toHaveValue('es');
+    await expect(page.getByRole('button', { name: 'Deshacer (0)', exact: true })).toBeDisabled();
+    await openInspector();
+    expect(await graph(page)).toEqual(project);
+    expect(await recoveryBytes()).toBe(stored);
+  } finally { await context.setOffline(false); }
+});
+
 test('actual standalone SVG download parses hostile labels as inert text; design print hides authoring and overlays', async ({ page }) => {
   await page.goto('/'); await page.getByRole('button', { name: 'Text tool', exact: true }).click(); await page.getByLabel('Annotation text', { exact: true }).fill('<script onload="evil()">& text'); await advanced(page); await page.getByRole('button', { name: 'Place at coordinates', exact: true }).click();
   const event = page.waitForEvent('download'); await moreFiles(page); await page.getByRole('button', { name: 'Export design SVG', exact: true }).click(); const downloaded = await event; const text = await readFile((await downloaded.path())!, 'utf8');
