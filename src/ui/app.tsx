@@ -3,7 +3,7 @@ import { useActuation } from './simulation/actuation';
 import { projectGlyph } from './simulation/presentation';
 import { SimulationPanel, SimulationControls } from './simulation/panel';
 import { terminalKey } from '../core/compiler';
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { definitionsFor, getDefinition, isTimedContact, maintainedSwitchId, selectorContactId, selectorControllerId, timedContactId, timedNcContactId, timerCoilId, type DefinitionId } from '../core/catalog';
 import { endpointPosition } from '../core/domain/geometry';
 import type { Endpoint, Instance, Operation, Point, Transform } from '../core/domain/types';
@@ -14,6 +14,7 @@ import { DesignScene, presentationText } from './export/design';
 import { useCallback, useLayoutEffect, useMemo } from 'react';
 import { detouredWireRoute, planWireRoute, straightWireRoute } from '../core/editor/planners';
 import { wireRouteBasis } from './editor/application';
+import { wireJunctionHit } from './editor/wire-junction';
 import './styles/editor.css';
 
 const titles: Record<string, string> = { 'core.dc.supply': 'DC source', 'core.pushbutton.no': 'NO pushbutton', 'core.pushbutton.nc': 'NC pushbutton (Stop)', 'core.relay.coil': 'Relay coil', 'core.relay.contact.no': 'Relay NO contact', 'core.relay.contact.nc': 'Relay NC contact', 'core.lamp': 'Lamp', [maintainedSwitchId]: 'Maintained ON/OFF switch (SPST)', [selectorControllerId]: 'A/B selector (controller)', [selectorContactId]: 'Linked selector contact (2 terminals)', [timerCoilId]: 'On-delay timer coil (fixed 1 virtual second)', [timedContactId]: 'Timed NO contact (link to timer)', [timedNcContactId]: 'Timed NC contact (link to timer)' };
@@ -38,6 +39,17 @@ function form(event: FormEvent<HTMLFormElement>) { event.preventDefault(); retur
 
 type WireRouteDraft = Omit<Extract<Intent, { kind: 'wire-route' }>, 'kind'>;
 const wireRouteGrid = 10;
+type JunctionPress = {
+  intent: Extract<Intent, { kind: 'split-wire-gesture' }>;
+  transform: readonly number[];
+  pointerId: number;
+  screen: Point;
+};
+function sameJunctionLeg(a: JunctionPress, b: JunctionPress) {
+  return a.pointerId === b.pointerId && a.intent.design === b.intent.design && a.intent.routeToken === b.intent.routeToken &&
+    a.intent.hit.wireId === b.intent.hit.wireId && a.intent.hit.segment === b.intent.hit.segment &&
+    a.transform.every((value, i) => value === b.transform[i]);
+}
 
 export function App({ client: supplied }: { client?: EditorClient }) {
   const [client] = useState(() => supplied ?? createLocalClient());
@@ -85,6 +97,9 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   const routeEdit = useRef<HTMLButtonElement>(null), routeMove = useRef<HTMLButtonElement>(null), wireHeading = useRef<HTMLHeadingElement>(null);
   const routeControls = useRef<HTMLElement>(null);
   const pendingDetourRemovals = useRef(new Set<Extract<Intent, { kind: 'wire-straighten' }>>());
+  const junctionGesture = useRef<{ down?: JunctionPress; up?: JunctionPress; first?: JunctionPress; second?: JunctionPress }>({});
+  const clearJunctionGesture = useCallback(() => { junctionGesture.current = {}; }, []);
+  useLayoutEffect(clearJunctionGesture, [clearJunctionGesture, tool, wireStart, project, viewport, routeDraft, fileBusy, view.mode]);
   const singleWireForRoute = client[wireRouteBasis] && view.mode === 'Editing' && !fileBusy && selection.length === 1 ? selectedWire : undefined;
   const routeCandidate = singleWireForRoute ? straightWireRoute(project, singleWireForRoute.id) : undefined;
   const detourCandidate = singleWireForRoute ? detouredWireRoute(project, singleWireForRoute.id) : undefined;
@@ -151,7 +166,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     else setNotice('Edit rejected; design and history preserved. See diagnostics.');
     return result.ok;
   }
-  function cancel() { discardRoute(); const pointer = drag.current?.pointerId; drag.current = null; if (pointer !== undefined && svg.current?.hasPointerCapture(pointer)) svg.current.releasePointerCapture(pointer); setTool('select'); setWireStart(null); setPlacementRotation(0); setPlacementMirror(false); drag.current = null; setDragPreview(null); setNotice('Gesture cancelled. No design change.'); }
+  function cancel() { clearJunctionGesture(); discardRoute(); const pointer = drag.current?.pointerId; drag.current = null; if (pointer !== undefined && svg.current?.hasPointerCapture(pointer)) svg.current.releasePointerCapture(pointer); setTool('select'); setWireStart(null); setPlacementRotation(0); setPlacementMirror(false); drag.current = null; setDragPreview(null); setNotice('Gesture cancelled. No design change.'); }
   function select(id: string, multi = false) { setTool('select'); setWireStart(null); setSelection(old => multi ? old.includes(id) ? old.filter(x => x !== id) : [...old, id] : [id]); }
   function drawingPoint(event: { clientX: number; clientY: number }): Point | undefined {
     const matrix = svg.current?.getScreenCTM();
@@ -250,6 +265,60 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     if (!selection.length) return;
     if (window.confirm('Remove selected objects? Incident wire ends will become explicitly dangling. Devices are removed only when selected in the device list.')) void send({ kind: 'delete', ids: selection, policy: 'detach' });
   }
+  function junctionPress(event: ReactMouseEvent<SVGSVGElement>, pointerId: number): JunctionPress | undefined {
+    if (!event.isTrusted || event.button !== 0 || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
+        tool !== 'select' || wireStart || routeDraft || routeDrag.current || drag.current ||
+        pendingDetourRemovals.current.size || fileBusy || view.mode !== 'Editing') return;
+    if (!(event.target instanceof SVGPolylineElement)) return;
+    const targetWire = event.target.closest('[data-wire]')?.getAttribute('data-wire');
+    const basis = client[wireRouteBasis]?.(), matrix = svg.current?.getScreenCTM();
+    if (!targetWire || !basis || basis.design !== project || !matrix) return;
+    const screen = { x: event.clientX, y: event.clientY };
+    const hit = wireJunctionHit(project, new DOMPoint(screen.x, screen.y).matrixTransform(matrix.inverse()));
+    if (!hit || hit.wireId !== targetWire) return;
+    return { intent: { kind: 'split-wire-gesture', ...basis, hit }, pointerId, screen,
+      transform: [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f] };
+  }
+  function junctionDown(event: ReactPointerEvent<SVGSVGElement>) {
+    // Capture before the wire's ordinary select() resets an armed tool or wire start.
+    const { first } = junctionGesture.current;
+    clearJunctionGesture();
+    if (!event.isPrimary || event.pointerType !== 'mouse' || event.buttons !== 1) return;
+    const down = junctionPress(event, event.pointerId);
+    if (!down) return;
+    junctionGesture.current = { down, ...(first && sameJunctionLeg(first, down) ? { first } : {}) };
+  }
+  function junctionMoved(event: ReactPointerEvent<SVGSVGElement>) {
+    const { down } = junctionGesture.current;
+    if (down && (event.pointerId !== down.pointerId ||
+        Math.hypot(event.clientX - down.screen.x, event.clientY - down.screen.y) > 3)) clearJunctionGesture();
+  }
+  function junctionUp(event: ReactPointerEvent<SVGSVGElement>) {
+    junctionMoved(event);
+    const { down, first } = junctionGesture.current;
+    clearJunctionGesture();
+    if (!down || !event.isPrimary || event.pointerType !== 'mouse') return;
+    const up = junctionPress(event, event.pointerId);
+    if (up && sameJunctionLeg(down, up)) junctionGesture.current = { up, ...(first ? { first } : {}) };
+  }
+  function junctionClick(event: ReactMouseEvent<SVGSVGElement>) {
+    const { up, first } = junctionGesture.current;
+    clearJunctionGesture();
+    if (!up) return;
+    const click = junctionPress(event, up.pointerId);
+    if (!click || !sameJunctionLeg(up, click)) return;
+    if (event.detail === 1) junctionGesture.current = { first: click };
+    else if (event.detail === 2 && first && sameJunctionLeg(first, click)) junctionGesture.current = { second: click };
+  }
+  function junctionDoubleClick(event: ReactMouseEvent<SVGSVGElement>) {
+    const { second } = junctionGesture.current;
+    clearJunctionGesture(); // One native sequence can dispatch at most one edit.
+    if (!second || event.detail !== 2) return;
+    const final = junctionPress(event, second.pointerId);
+    if (!final || !sameJunctionLeg(second, final)) return;
+    svg.current?.focus({ preventScroll: true });
+    void send(final.intent);
+  }
   function pointerDown(event: ReactPointerEvent<SVGSVGElement>) {
     if (view.mode !== 'Editing' || event.button !== 0) return;
     const point = world(event); setPosition(point);
@@ -307,6 +376,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   }}><svg viewBox="-36 -36 72 72" aria-hidden="true"><Glyph instance={{ definition: d }} profile={profile}/></svg><span>{titles[d.id]}</span></button>)}</div>;
 
   return <main className="app-shell" onKeyDown={event => {
+    clearJunctionGesture();
     if (fileBusy || view.mode !== 'Editing') return;
     if (event.key === 'Escape' && activeRoute) { event.preventDefault(); cancelRoute(); return; }
     const target = event.target as HTMLElement;
@@ -392,10 +462,15 @@ export function App({ client: supplied }: { client?: EditorClient }) {
           <button onClick={fitCircuit}>Fit circuit</button>
           <span className="tool-hint">{view.mode === 'Editing' ? 'Explicit terminals only' : sheet.instances.some(i => i.definition.id === selectorControllerId) ? 'A/B selectors: see Simulation' : sheet.instances.some(i => i.definition.id === maintainedSwitchId) ? 'Maintained switches: see Simulation' : 'Hold drawn Start / Stop'}</span>
         </nav>
-        <svg ref={svg} data-canvas="true" role="img" aria-label="Circuit drawing canvas" tabIndex={0} viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`} onDragStart={event => event.preventDefault()} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={event => {
+        <svg ref={svg} data-canvas="true" role="img" aria-label="Circuit drawing canvas" tabIndex={0} viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`} onDragStart={event => event.preventDefault()}
+          onPointerDownCapture={junctionDown} onPointerMoveCapture={junctionMoved} onPointerUpCapture={junctionUp}
+          onClickCapture={junctionClick} onDoubleClickCapture={junctionDoubleClick} onPointerLeave={clearJunctionGesture}
+          onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={event => {
+          clearJunctionGesture();
           if (routeDrag.current?.pointerId === event.pointerId) cancelRoute();
           else if (drag.current ? drag.current.pointerId === event.pointerId : !activeRoute) cancel();
         }} onLostPointerCapture={event => {
+          clearJunctionGesture();
           if (routeDrag.current?.pointerId === event.pointerId) cancelRoute();
           else if (drag.current?.pointerId === event.pointerId) cancel();
         }}>
