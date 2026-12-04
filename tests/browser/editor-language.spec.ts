@@ -35,10 +35,39 @@ async function expectInView(control: Locator, width: number) {
   expect(bounds).not.toBeNull();
   expect(bounds!.x).toBeGreaterThanOrEqual(0);
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
-  expect(await control.evaluate(el => {
-    const { x, y, width, height } = el.getBoundingClientRect();
-    return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-  })).toBe(true);
+  const witness = await control.evaluate(el => {
+    const box = el.getBoundingClientRect(), range = document.createRange();
+    range.selectNodeContents(el);
+    const rects = [...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
+    return {
+      center: el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+      // Native select chrome is separate; measure app-owned text in buttons and summaries.
+      label: el instanceof HTMLSelectElement || (rects.length > 0 && rects.every(rect =>
+        rect.left >= box.left - 1 && rect.right <= box.right + 1 &&
+        rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1)),
+    };
+  });
+  expect(witness).toEqual({ center: true, label: true });
+}
+
+function expectNoPageOverflow(page: Page) {
+  return expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+}
+
+async function openFileStatus(page: Page, expected: RegExp) {
+  const summary = page.locator('.file-feedback > summary'), detail = page.getByTestId('file-status');
+  await expect(summary).toBeVisible();
+  await summary.press('Enter');
+  await expect(summary).toBeFocused();
+  await expect(detail).toBeVisible();
+  await expect(detail).toContainText(expected);
+  return summary;
+}
+
+async function checkFileStatus(page: Page, expected: RegExp) {
+  const summary = await openFileStatus(page, expected);
+  await summary.press('Enter');
+  await expect(page.getByTestId('file-status')).toBeHidden();
 }
 
 test('keyboard language choice stays in place and Build searches Spanish, English and stable IDs', async ({ page }) => {
@@ -57,7 +86,15 @@ test('keyboard language choice stays in place and Build searches Spanish, Englis
   await expect(spanish).toHaveValue('es');
   await expect.poll(() => page.evaluate(key => localStorage.getItem(key), languageKey)).toBe('es');
   await expect(spanish).toHaveCSS('outline-style', 'solid');
-  for (const control of [spanish, button(page, 'Abrir'), button(page, 'Simular')]) await expectInView(control, 390);
+  const moreFiles = page.locator('.file-menu > summary');
+  for (const control of [spanish, button(page, 'Nuevo'), button(page, 'Abrir'), button(page, 'Simular'), moreFiles, page.locator('.file-feedback > summary')]) {
+    await expectInView(control, 390);
+  }
+  await expectNoPageOverflow(page);
+  await moreFiles.press('Enter');
+  await expectInView(button(page, 'Cargar ejemplo'), 390);
+  await expectNoPageOverflow(page);
+  await moreFiles.press('Enter');
 
   const search = page.getByRole('textbox', { name: 'Buscar un componente', exact: true });
   for (const query of ['  LAMPARA ', 'Lamp', 'core.lamp']) {
@@ -95,7 +132,12 @@ test('Spanish example, draft, Undo, live worker and exact downloaded-file reopen
   await page.goto('/');
   await englishChoice(page).selectOption('es');
   await expect(page.getByRole('img', { name: 'Lienzo del circuito', exact: true })).toBeVisible();
-  for (const control of [spanishChoice(page), button(page, 'Descargar copia'), button(page, 'Simular')]) await expectInView(control, 1440);
+  for (const control of [spanishChoice(page), button(page, 'Descargar copia'), button(page, 'Simular'), page.locator('.file-menu > summary'), page.locator('.file-feedback > summary')]) {
+    await expectInView(control, 1440);
+  }
+  await expectNoPageOverflow(page);
+  const canvas = page.locator('[data-canvas]');
+  expect((await canvas.boundingBox())!.width).toBe(955);
   await page.getByText('Más archivos', { exact: true }).click();
   await chooseSpanishGuard(page, 'Descartar', () => button(page, 'Cargar ejemplo').click());
   await expect(objectCount(page, 7)).toBeVisible();
@@ -116,7 +158,6 @@ test('Spanish example, draft, Undo, live worker and exact downloaded-file reopen
   await expect.poll(() => recovery(page)).not.toBeNull();
   await expect.poll(async () => JSON.parse((await recovery(page))!)).toEqual(placed);
   const beforeSwitch = await recovery(page);
-  const canvas = page.locator('[data-canvas]');
   const viewport = await canvas.getAttribute('viewBox');
   await page.getByText('Dimensiones de la página', { exact: true }).click();
   await page.getByRole('spinbutton', { name: 'Ancho de la página', exact: true }).fill('1234');
@@ -162,10 +203,10 @@ test('Spanish example, draft, Undo, live worker and exact downloaded-file reopen
   expect(await copy.failure()).toBeNull();
   const bytes = await readFile(await copy.path());
   expect(JSON.parse(bytes.toString('utf8'))).toEqual(restored);
-  await expect(page.getByTestId('file-status')).toContainText('guardado NO confirmado');
+  await checkFileStatus(page, /guardado NO confirmado/);
   for (const choice of ['Cancelar', 'Discard', null]) {
     await chooseSpanishGuard(page, choice, () => button(page, 'Nuevo').click());
-    await expect(page.getByTestId('file-status')).toContainText('Sustitución cancelada');
+    await checkFileStatus(page, /Sustitución cancelada/);
     expect(await graph(page)).toEqual(restored);
   }
   const fallbackDownload = page.waitForEvent('download', { timeout: 5000 });
@@ -173,7 +214,7 @@ test('Spanish example, draft, Undo, live worker and exact downloaded-file reopen
   const fallback = await fallbackDownload;
   expect(await fallback.failure()).toBeNull();
   expect(await readFile(await fallback.path())).toEqual(bytes);
-  await expect(page.getByTestId('file-status')).toContainText('guardado NO confirmado');
+  await checkFileStatus(page, /guardado NO confirmado/);
   await expect(button(page, 'Rehacer (1)')).toBeEnabled();
   expect(await graph(page)).toEqual(restored);
 
@@ -185,7 +226,7 @@ test('Spanish example, draft, Undo, live worker and exact downloaded-file reopen
   await chooseSpanishGuard(page, 'Descartar', () => upload.setFiles({ name: copy.suggestedFilename(), mimeType: 'application/json', buffer: bytes }));
   await expect(objectCount(page, 7)).toBeVisible();
   expect(await graph(page)).toEqual(restored);
-  await expect(page.getByTestId('file-status')).toContainText('Diseño abierto sin confirmar el guardado');
+  await checkFileStatus(page, /Diseño abierto sin confirmar el guardado/);
 });
 
 for (const failure of ['denied', 'close'] as const) test(`Spanish guarded Save ${failure} preserves draft and does not authorize New`, async ({ page }) => {
@@ -206,14 +247,15 @@ for (const failure of ['denied', 'close'] as const) test(`Spanish guarded Save $
   const draft = await recovery(page);
   await chooseSpanishGuard(page, 'Guardar', () => button(page, 'Nuevo').click());
   await expect(page.locator('.file-feedback > summary')).toHaveText('Cambios sin guardar · Revisa el estado del archivo');
+  await openFileStatus(page, /La operación de archivo se canceló o falló:/);
   const status = page.getByTestId('file-status');
-  await expect(status).toContainText('La operación de archivo se canceló o falló:');
   await expect(status).toContainText(failure === 'denied' ? 'NotAllowedError' : 'Fixture close failure');
   expect(await graph(page)).toEqual(project);
   expect(await recovery(page)).toBe(draft);
   await expect(button(page, 'Deshacer (1)')).toBeEnabled();
   await spanishChoice(page).selectOption('en');
   await expect(page.locator('.file-feedback > summary')).toHaveText('Unsaved changes · Check file status');
+  await expect(status).toBeVisible();
   await expect(status).toContainText('File action canceled or failed:');
 });
 

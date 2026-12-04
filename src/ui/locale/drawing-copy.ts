@@ -48,7 +48,7 @@ const english = {
 export const drawingCopy: Record<EditorLanguage, typeof english> = {
   en: english,
   es: {
-    fallback: 'Los datos del dibujo, las lecciones, la documentación y algunos detalles técnicos pueden seguir en inglés. Los selectores de archivos siguen el idioma del sistema o navegador.',
+    fallback: 'Los datos del dibujo, las lecciones, la documentación y algunos controles de dispositivos y detalles técnicos pueden seguir en inglés. Los selectores de archivos siguen el idioma del sistema o navegador.',
     workspace: 'Área de dibujo', drawingTools: 'Herramientas de dibujo', canvas: 'Lienzo del circuito',
     back: 'Volver a Construir', select: 'Seleccionar / Cancelar (Escape)', wire: 'Cable (W)',
     rotateLeft: 'Girar vista previa a la izquierda', rotateRight: 'Girar vista previa a la derecha',
