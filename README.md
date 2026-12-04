@@ -6,6 +6,8 @@ This project is not CADe_SIMU, is not a compatible replacement, and does not imp
 
 ## Try a bundled lesson in your browser
 
+To follow the English menu labels and typed prompt choices below, select **English** in the project header’s **Editor language** menu (labeled **Idioma del editor** in Spanish). **Español** is available for supported editor controls; lesson text may remain in English, and native file dialogs may use your browser or system language. If a replacement prompt is unclear, cancel rather than discard your work.
+
 Open the [public preview](https://circuits.xuaps.com/). If a simulation is running, choose **Stop simulation** first. Loading a lesson replaces the drawing in this tab. To keep your work, finish **Save** or use **Download copy**, then check that the saved or downloaded file reopens. Only applied edits are included.
 
 When ready, open **More files** and pick a lesson. If prompted, type **Discard** only if you have nothing to keep or have verified your copy; otherwise choose **Cancel**. Once the lesson opens, select **Run**.
