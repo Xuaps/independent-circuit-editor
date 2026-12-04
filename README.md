@@ -37,6 +37,13 @@ Stop the simulation before editing. The steps use the English editor labels.
 
 One **Undo** reverses each applied change.
 
+### Try it: a crossing is not a connection
+
+1. Open the [crossing practice project file (`.circuit.json`)](examples/wiring/crossing-practice.circuit.json) and use **Download raw file**. Stop any running simulation. Finish **Save**, or use **Download copy** and verify that the copy reopens, before replacing work you want to keep. Choose **Files → Open** and select the disposable practice file. If prompted, choose **Cancel** to keep your work or type **Discard** only when ready to replace it.
+2. Predict which lamp will light. Choose **Run** and expand **Live values and electrical details**. Under **Committed observables**, check the `lit` values for **Reference** and **Practice**. Reference is `true`; Practice is `false` even though its feed crosses a powered wire. Choose **Stop simulation**.
+3. Select the horizontal wire just right of **Practice**, between the lamp and the crossing. In **Inspector and wiring → Explicit wiring**, check **Wire 1** reads `From practice_symbol/p2 → To dangling:460,290`. Set **Wire end** to **to** and **Join endpoint** to **Junction 2 (560,290)** at **Join target**, then choose **Join selected wire end**. You are moving one end to the existing junction, not joining at the crossing.
+4. **Run** again and reopen the live details: now both `lit` values are `true`. **Stop simulation**, choose **Undo (1)**, then **Run** and check the live details once more. Reference is still `true`; Practice is back to `false`. Stop when done. The crossing never gained a junction; the connection was made at the labeled target. This is an ideal DC model exercise, not physical wiring guidance.
+
 ## Current scope
 
 - One-sheet circuit projects in the project's own JSON format

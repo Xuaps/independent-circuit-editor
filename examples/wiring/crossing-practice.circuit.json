@@ -1,0 +1,105 @@
+{
+  "format": "circuit-project",
+  "formatVersion": 1,
+  "modelSet": { "id": "core.dc", "version": 1 },
+  "projectId": "crossing_practice",
+  "revision": 0,
+  "title": "Crossing practice: join one wire end",
+  "devices": [
+    { "id": "practice", "name": "Practice", "kind": "lamp", "parameters": { "color": "amber" }, "initial": {} },
+    { "id": "reference", "name": "Reference", "kind": "lamp", "parameters": { "color": "amber" }, "initial": {} },
+    { "id": "supply", "name": "Supply", "kind": "dcSupply", "parameters": { "nominalVoltageV": 24 }, "initial": {} }
+  ],
+  "sheets": [
+    {
+      "id": "practice_sheet",
+      "name": "Crossing practice",
+      "page": { "width": 900, "height": 650, "unit": "du" },
+      "instances": [
+        {
+          "id": "practice_symbol",
+          "deviceId": "practice",
+          "definition": { "id": "core.lamp", "version": 1 },
+          "variant": "default",
+          "parameters": {},
+          "label": "",
+          "transform": { "position": { "x": 140, "y": 290 }, "rotation": 0, "mirrorX": false },
+          "markings": { "showDeviceName": true, "showLabel": false, "showTerminals": false, "terminalLabels": {} }
+        },
+        {
+          "id": "reference_symbol",
+          "deviceId": "reference",
+          "definition": { "id": "core.lamp", "version": 1 },
+          "variant": "default",
+          "parameters": {},
+          "label": "",
+          "transform": { "position": { "x": 700, "y": 420 }, "rotation": 0, "mirrorX": false },
+          "markings": { "showDeviceName": true, "showLabel": false, "showTerminals": false, "terminalLabels": {} }
+        },
+        {
+          "id": "source",
+          "deviceId": "supply",
+          "definition": { "id": "core.dc.supply", "version": 1 },
+          "variant": "default",
+          "parameters": {},
+          "label": "",
+          "transform": { "position": { "x": 240, "y": 210 }, "rotation": 0, "mirrorX": false },
+          "markings": { "showDeviceName": true, "showLabel": false, "showTerminals": true, "terminalLabels": {} }
+        }
+      ],
+      "junctions": [
+        { "id": "feed", "position": { "x": 380, "y": 120 } },
+        { "id": "practice_feed_target", "position": { "x": 560, "y": 290 } },
+        { "id": "return_node", "position": { "x": 80, "y": 290 } }
+      ],
+      "wires": [
+        {
+          "id": "practice_feed",
+          "from": { "kind": "port", "instanceId": "practice_symbol", "portId": "p2" },
+          "to": { "kind": "dangling", "position": { "x": 460, "y": 290 } },
+          "waypoints": []
+        },
+        {
+          "id": "practice_return",
+          "from": { "kind": "port", "instanceId": "practice_symbol", "portId": "p1" },
+          "to": { "kind": "junction", "junctionId": "return_node" },
+          "waypoints": []
+        },
+        {
+          "id": "reference_feed",
+          "from": { "kind": "junction", "junctionId": "feed" },
+          "to": { "kind": "port", "instanceId": "reference_symbol", "portId": "p1" },
+          "waypoints": [{ "x": 380, "y": 420 }]
+        },
+        {
+          "id": "reference_return",
+          "from": { "kind": "port", "instanceId": "reference_symbol", "portId": "p2" },
+          "to": { "kind": "junction", "junctionId": "return_node" },
+          "waypoints": [{ "x": 800, "y": 420 }, { "x": 800, "y": 520 }, { "x": 80, "y": 520 }]
+        },
+        {
+          "id": "supply_feed",
+          "from": { "kind": "port", "instanceId": "source", "portId": "plus" },
+          "to": { "kind": "junction", "junctionId": "feed" },
+          "waypoints": [{ "x": 240, "y": 120 }]
+        },
+        {
+          "id": "supply_return",
+          "from": { "kind": "port", "instanceId": "source", "portId": "minus" },
+          "to": { "kind": "junction", "junctionId": "return_node" },
+          "waypoints": [{ "x": 80, "y": 240 }]
+        },
+        {
+          "id": "target_feed",
+          "from": { "kind": "junction", "junctionId": "feed" },
+          "to": { "kind": "junction", "junctionId": "practice_feed_target" },
+          "waypoints": [{ "x": 560, "y": 120 }]
+        }
+      ],
+      "annotations": [
+        { "id": "crossing_label", "position": { "x": 388, "y": 321 }, "text": "Unjoined crossing" },
+        { "id": "target_label", "position": { "x": 572, "y": 290 }, "text": "Join target" }
+      ]
+    }
+  ]
+}
