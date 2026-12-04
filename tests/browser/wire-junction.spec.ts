@@ -482,3 +482,105 @@ test('joining a selected wire requires fresh choices after switching wires', asy
   await expectUnchanged(page, { ...before, revision: before.revision + 2 });
   await expect(button(page, 'Redo (1)')).toBeEnabled();
 });
+
+test('junction replacement requires both coordinates but accepts explicit zero and undoes exactly', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  await page.clock.install();
+  await page.addInitScript(key => {
+    const setItem = Storage.prototype.setItem;
+    window.wireSplitRecoveryWrites = 0;
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.wireSplitRecoveryWrites++;
+    };
+  }, key);
+  const recovery = () => page.evaluate(key => ({
+    bytes: localStorage.getItem(key), writes: window.wireSplitRecoveryWrites,
+  }), key);
+  const dangling = (x: number, y: number) => ({ kind: 'dangling' as const, position: { x, y } });
+  const original = { id: 'node', position: { x: 120, y: 140 } };
+  const attached = { kind: 'junction', junctionId: original.id } as const;
+  const incoming = { id: 'incoming', from: dangling(-80, 140), to: attached, waypoints: [] };
+  const outgoing = { id: 'outgoing', from: attached, to: dangling(120, 260), waypoints: [] };
+  const unrelated = { id: 'unrelated', from: dangling(300, 360), to: dangling(460, 360), waypoints: [] };
+  const sheet = {
+    id: 'sheet', name: 'Sheet 1', page: { width: 900, height: 500, unit: 'du' as const },
+    instances: [], junctions: [original], wires: [incoming, outgoing, unrelated], annotations: [],
+  };
+  const before: Project = {
+    format: 'circuit-project', formatVersion: 1, modelSet: { id: 'core.dc', version: 1 },
+    projectId: 'junction_coordinates', title: 'Junction replacement coordinates', revision: 7, devices: [], sheets: [sheet],
+  };
+  await open(page);
+  await openFile(page, Buffer.from(JSON.stringify(before)));
+  await expect.poll(() => graph(page)).toEqual(before);
+  await expect(button(page, 'New')).toBeEnabled();
+  await revealObjects(page);
+
+  const inspector = page.getByRole('complementary', { name: 'Inspector and wiring', exact: true });
+  const junction = button(page, 'Junction 1');
+  const activate = async (control: ReturnType<typeof button>) => {
+    await control.focus();
+    await expect(control).toBeFocused();
+    await page.keyboard.press('Enter');
+  };
+  const expectSelected = async (id: string) => {
+    await expect(junction).toHaveAttribute('aria-pressed', 'true');
+    await expect(inspector.getByText(id, { exact: true })).toBeVisible();
+  };
+  await activate(junction);
+  await expectSelected(original.id);
+  const x = inspector.getByRole('spinbutton', { name: 'Junction X', exact: true });
+  const y = inspector.getByRole('spinbutton', { name: 'Junction Y', exact: true });
+  const submit = inspector.getByRole('button', { name: 'Replace junction at position', exact: true });
+  await expect(x).toHaveValue('120');
+  await expect(y).toHaveValue('140');
+  await expect(submit).toBeEnabled();
+  await page.clock.runFor(301);
+  const settled = await recovery();
+  expect(settled.bytes).toBe(await page.getByTestId('project-json').textContent());
+  expect(settled.writes).toBeGreaterThan(0);
+
+  // Turning either omitted axis into zero would produce a legal but unintended relocation.
+  for (const [xValue, yValue, missing] of [['', '140', x], ['120', '', y]] as const) {
+    await x.fill(xValue);
+    await y.fill(yValue);
+    await activate(submit);
+    await expect(missing).toBeFocused();
+    expect(await x.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(xValue === '');
+    expect(await y.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(yValue === '');
+    await page.clock.runFor(301);
+    await expectSelected(original.id);
+    await expectUnchanged(page, before);
+    await expect(button(page, 'Redo (0)')).toBeDisabled();
+    expect(await recovery()).toEqual(settled);
+  }
+
+  await x.fill('0');
+  await y.fill('0');
+  await activate(submit);
+  await expect(button(page, 'Undo (1)')).toBeEnabled();
+  await expect(button(page, 'Redo (0)')).toBeDisabled();
+  const after = await graph(page);
+  const [replacement] = after.sheets[0]!.junctions;
+  expect(replacement).toBeDefined();
+  expect(replacement!.id).not.toBe(original.id);
+  await expectSelected(replacement!.id);
+  const moved = { kind: 'junction', junctionId: replacement!.id } as const;
+  expect(after).toEqual({ ...before, revision: before.revision + 1, sheets: [{
+    ...sheet, junctions: [{ id: replacement!.id, position: { x: 0, y: 0 } }],
+    wires: [
+      { ...incoming, to: moved, waypoints: [{ x: 0, y: 140 }] },
+      { ...outgoing, from: moved, waypoints: [{ x: 120, y: 0 }] },
+      unrelated,
+    ],
+  }] });
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({
+    bytes: await page.getByTestId('project-json').textContent(), writes: settled.writes + 1,
+  });
+
+  await button(page, 'Undo (1)').click();
+  await expectUnchanged(page, { ...before, revision: before.revision + 2 });
+  await expect(button(page, 'Redo (1)')).toBeEnabled();
+});
