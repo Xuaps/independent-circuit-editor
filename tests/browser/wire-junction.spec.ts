@@ -650,6 +650,7 @@ test('direct junction selection reseeds only the replacement coordinates from th
   await expectValues('120', '140');
   const mountedX = await x.elementHandle(), mountedY = await y.elementHandle();
   try {
+    if (!mountedX || !mountedY) throw new Error('Expected both mounted junction coordinate inputs');
     await x.fill('200');
     await y.fill('180');
     await select(1, a.id);
@@ -669,8 +670,8 @@ test('direct junction selection reseeds only the replacement coordinates from th
     await expect(button(page, 'Redo (0)')).toBeDisabled();
     expect(await recovery()).toEqual(settled);
   } finally {
-    await mountedX.dispose();
-    await mountedY.dispose();
+    await mountedX?.dispose();
+    await mountedY?.dispose();
   }
 
   await y.fill('280');
