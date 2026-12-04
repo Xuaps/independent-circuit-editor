@@ -91,22 +91,22 @@ test('keyboard pickup focuses Drawing, not canvas; held Enter is not a placement
   expect((await graph(page)).sheets[0]!.instances).toEqual([first]);
 });
 
+declare global { interface Window { canvasPlacementWrites: number } }
+
 test('held Enter on the canvas places one part; a fresh press places another', async ({ page }) => {
   const key = 'independent-circuit:recovery:v1';
-  type ProbedWindow = Window & { canvasPlacementWrites: number };
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.clock.install();
   await page.addInitScript(key => {
-    const probe = window as ProbedWindow;
-    probe.canvasPlacementWrites = 0;
+    window.canvasPlacementWrites = 0;
     const setItem = Storage.prototype.setItem;
     Storage.prototype.setItem = function (k, v) {
       setItem.call(this, k, v);
-      if (this === localStorage && k === key) probe.canvasPlacementWrites++;
+      if (this === localStorage && k === key) window.canvasPlacementWrites++;
     };
   }, key);
   const recovery = () => page.evaluate(key => ({
-    bytes: localStorage.getItem(key), writes: (window as ProbedWindow).canvasPlacementWrites,
+    bytes: localStorage.getItem(key), writes: window.canvasPlacementWrites,
   }), key);
   await open(page);
   const before = await graph(page);
