@@ -41,6 +41,10 @@ These lessons use an ideal 24 V DC model. They do not demonstrate physical switc
 
 The ideal DC model requires exactly one placed, bound DC source. Two placed, bound sources block **Run** even when neither is wired. Having no placed, bound source also triggers `SOURCE_COUNT`; a placed but unbound source does not count. In **Inspector and wiring**, expand **Diagnostics / preflight** to see the rule and any other diagnostics. If editing is locked after **Run**, choose **Stop simulation** to return to editing.
 
+### If Run lists an unbound relay contact
+
+If **Run** shows `UNBOUND_INSTANCE` and lists a relay contact under **Simulation → Design readiness**, use that contact’s **Select …** button. If editing is locked, choose **Stop simulation** to unlock it. Under **Bound device** in the Selection inspector, choose the existing relay device that the intended placed relay coil uses, then choose **Apply binding**. If you’re unsure which device to choose, leave the binding unchanged. Binding shares relay state; it does not connect wires. **Run** again to recheck readiness; other issues may still block simulation.
+
 ## Change a wire route or add a junction
 
 Stop the simulation before editing. The steps use the English editor labels.
