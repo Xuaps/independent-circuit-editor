@@ -10,6 +10,8 @@ To follow the English menu labels and typed prompt choices below, select **Engli
 
 Open the [public preview](https://circuits.xuaps.com/). If a simulation is running, choose **Stop simulation** first. Loading a lesson replaces the drawing in this tab. To keep your work, finish **Save** or use **Download copy**, then check that the saved or downloaded file reopens. Only applied edits are included.
 
+**Parts to place** follows the open project’s profile, shown near the title. Use each lesson in its own profile. To start fresh instead, choose **New**: it replaces the drawing in this tab with a separate blank **Expanded v5** project, not an upgrade of the lesson. Finish **Save** or verify a reopened copy first if you need to keep your work. If prompted and unsure, choose **Cancel**.
+
 When ready, open **More files** and pick a lesson. If prompted, type **Discard** only if you have nothing to keep or have verified your copy; otherwise choose **Cancel**. Once the lesson opens, select **Run**.
 
 | Lesson | What to look for |
