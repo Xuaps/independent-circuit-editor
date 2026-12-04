@@ -91,6 +91,101 @@ test('keyboard pickup focuses Drawing, not canvas; held Enter is not a placement
   expect((await graph(page)).sheets[0]!.instances).toEqual([first]);
 });
 
+test('held Enter on the canvas places one part; a fresh press places another', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  type ProbedWindow = Window & { canvasPlacementWrites: number };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install();
+  await page.addInitScript(key => {
+    const probe = window as ProbedWindow;
+    probe.canvasPlacementWrites = 0;
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) probe.canvasPlacementWrites++;
+    };
+  }, key);
+  const recovery = () => page.evaluate(key => ({
+    bytes: localStorage.getItem(key), writes: (window as ProbedWindow).canvasPlacementWrites,
+  }), key);
+  await open(page);
+  const before = await graph(page);
+  const sheet = before.sheets[0]!;
+  expect(before.modelSet).toEqual({ id: 'core.dc', version: 5 });
+  expect(sheet.instances).toEqual([]);
+  expect(before.devices).toEqual([]);
+  await expect(history(page, 'Undo (0)')).toBeDisabled();
+
+  const supply = partTile(page, 'DC source');
+  const canvas = drawing(page).getByRole('img', { name: 'Circuit drawing canvas', exact: true });
+  await supply.focus();
+  await page.keyboard.press('Enter');
+  await expect(drawing(page)).toBeFocused();
+  await expect(supply).toHaveAttribute('aria-pressed', 'true');
+  await expect(canvas).not.toBeFocused();
+  for (let n = 0; n < 8 && !await canvas.evaluate(node => node === document.activeElement); n++) await page.keyboard.press('Tab');
+  await expect(canvas).toBeFocused();
+  await canvas.evaluate(node => {
+    node.addEventListener('keydown', event => {
+      if (event instanceof KeyboardEvent && event.key === 'Enter' && event.target === node) {
+        node.setAttribute('data-placement-enter', `${event.isTrusted}:${event.repeat}`);
+      }
+    });
+  });
+  await page.clock.runFor(301);
+  const baseline = await recovery();
+  expect(await graph(page)).toEqual(before);
+
+  const placed = async (count: number) => {
+    await expect(history(page, `Undo (${count})`)).toBeEnabled();
+    await expect(history(page, 'Redo (0)')).toBeDisabled();
+    await expect(canvas).toBeFocused();
+    await expect(supply).toHaveAttribute('aria-pressed', 'true');
+    const current = await graph(page);
+    const instances = current.sheets[0]!.instances;
+    const devices = current.devices;
+    expect(instances).toHaveLength(count);
+    expect(devices).toHaveLength(count);
+    expect(new Set(instances.map(instance => instance.id)).size).toBe(count);
+    expect(new Set(instances.map(instance => instance.deviceId)).size).toBe(count);
+    for (const instance of instances) {
+      expect(instance).toMatchObject({
+        definition: { id: 'core.dc.supply', version: 1 },
+        transform: { position: { x: 100, y: 100 }, rotation: 0, mirrorX: false },
+      });
+      expect(devices.find(device => device.id === instance.deviceId)?.kind).toBe('dcSupply');
+    }
+    expect(current).toEqual({ ...before, revision: before.revision + count, devices, sheets: [{ ...sheet, instances }] });
+    await page.clock.runFor(301);
+    const stored = await recovery();
+    expect(stored).toEqual({
+      bytes: await page.getByTestId('project-json').textContent(), writes: baseline.writes + count,
+    });
+    return { current, stored };
+  };
+
+  let first: Awaited<ReturnType<typeof placed>>;
+  await page.keyboard.down('Enter');
+  try {
+    await expect(canvas).toHaveAttribute('data-placement-enter', 'true:false');
+    first = await placed(1);
+    await page.keyboard.down('Enter');
+    await expect(canvas).toHaveAttribute('data-placement-enter', 'true:true');
+    await expect(canvas).toBeFocused();
+    await page.clock.runFor(301);
+    expect(await graph(page)).toEqual(first.current);
+    await expect(history(page, 'Undo (1)')).toBeEnabled();
+    await expect(history(page, 'Redo (0)')).toBeDisabled();
+    expect(await recovery()).toEqual(first.stored);
+  } finally { await page.keyboard.up('Enter'); }
+
+  await page.keyboard.press('Enter');
+  await expect(canvas).toHaveAttribute('data-placement-enter', 'true:false');
+  const { current } = await placed(2);
+  expect(current.sheets[0]!.instances).toContainEqual(first.current.sheets[0]!.instances[0]);
+  expect(current.devices).toContainEqual(first.current.devices[0]);
+});
+
 test('exclusive families cover v5; global search and Clear preserve history, selection and the armed tool', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   await open(page);

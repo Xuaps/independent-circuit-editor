@@ -409,7 +409,10 @@ export function App({ client: supplied }: { client?: EditorClient }) {
       else if (event.key === 'Delete') { event.preventDefault(); remove(); }
       else if (event.key.toLowerCase() === 'v') cancel();
       else if (event.key.toLowerCase() === 'w') { setTool('wire'); setNotice('wireShortcut'); }
-      else if (event.key === 'Enter' && tool !== 'select') { event.preventDefault(); void place(position); }
+      else if (event.key === 'Enter' && tool !== 'select') {
+        event.preventDefault();
+        if (!placement || !event.repeat) void place(position);
+      }
       else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) { event.preventDefault(); setPosition(p => ({ x: snap(p.x + (event.key === 'ArrowRight' ? 10 : event.key === 'ArrowLeft' ? -10 : 0)), y: snap(p.y + (event.key === 'ArrowDown' ? 10 : event.key === 'ArrowUp' ? -10 : 0)) })); }
     }
   }}>
