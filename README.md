@@ -19,7 +19,14 @@ When ready, open **More files** and pick a lesson. If prompted, type **Discard**
 | **Load example** | Hold and release the circuit's Start button. The relay and lamp stay on until you press the circuit's Stop button. |
 | **Load pushbutton comparison** | Hold and release each button. The normally open branch lights while held; the normally closed branch goes dark while held. |
 | **Load relay interlock lesson** | Turn RequestA on, then RequestB. B's lamp stays dark while A is active; turn A off to see B take over. |
-| **Load timed changeover lesson** | Turn TimerEnable on. After 1,000 ms of uninterrupted virtual time, the normally closed branch's lamp goes dark and the normally open branch's lamp lights. |
+| **Load timed changeover lesson** | Turn TimerEnable on. After 1,000 ms of uninterrupted virtual time, the normally closed branch's lamp goes dark and the normally open branch's lamp lights. See [Timed changeover steps](#timed-changeover-steps). |
+
+### Timed changeover steps
+
+1. Follow the language and safe-open guidance above, then choose **More files → Load timed changeover lesson** and **Run**. Open **Live values and electrical details**. Under **Committed observables**, check `lit`: at rest, `LampNC` is `true` and `LampNO` is `false`.
+2. **Pause** and note **Virtual time**. Choose **Set TimerEnable ON**, then **Step +1 ms** to commit it. Choose **Set TimerEnable OFF** and **Step +1 ms** again. While paused, a pending choice has not changed the committed state. **Resume** until at least 1,000 virtual ms have passed since the noted time. The lamps should still show their rest values; the interrupted ON did not cause a delayed swap.
+3. **Pause** and note the new **Virtual time**. Choose **Set TimerEnable ON**, then **Step +1 ms** and **Resume**. Keep it ON; when virtual time reaches 1,000 ms past the new noted time, `LampNC` is `false` and `LampNO` is `true`. Use the simulation clock, not a wall clock.
+4. While running, choose **Set TimerEnable OFF** and check that the committed `lit` values return to rest (`LampNC` `true`, `LampNO` `false`). Choose **Stop simulation**.
 
 ### Open the A/B selector lesson from a file
 
