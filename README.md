@@ -49,8 +49,8 @@ One **Undo** reverses each applied change.
 ## Current scope
 
 - One-sheet circuit projects in the project's own JSON format
-- DC supply, push buttons, relay coil and contacts, and lamp components
-- Explicit relay-contact bindings
+- The v1 catalog includes DC supplies, push buttons, relay coils and contacts, and lamps. Expanded profiles add parts such as a maintained SPST switch, A/B selector controller and contact, and a fixed on-delay coil with timed NO and NC contacts, depending on the profile. See [Catalog and protocol versions](docs/CLI.md#catalog-and-protocol-versions) for availability.
+- Relay, A/B selector, and timed contacts can bind explicitly to a compatible device to share its state. Binding does not connect wires.
 - Deterministic Run, Pause, Step, Resume, Stop, and Reset behavior
 - Browser save/open/download, best-effort local recovery, SVG export, and print
 - Production service worker for same-origin offline reload
