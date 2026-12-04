@@ -483,3 +483,115 @@ test('drag projects symbol, ports and incident wire together; Escape discards pr
   await expect.poll(async () => Number(await port.getAttribute('cx'))).toBeGreaterThan(oldX); await page.mouse.up();
   await expect.poll(async () => (await graph(page)).revision).toBe(before.revision + 1);
 });
+
+declare global { interface Window { symbolMoveRecoveryWrites: number } }
+
+test('exact symbol movement requires both coordinates but accepts explicit zero and undoes exactly', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  await page.clock.install();
+  await page.addInitScript(key => {
+    const setItem = Storage.prototype.setItem;
+    window.symbolMoveRecoveryWrites = 0;
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.symbolMoveRecoveryWrites++;
+    };
+  }, key);
+  const recovery = () => page.evaluate(key => ({
+    bytes: localStorage.getItem(key), writes: window.symbolMoveRecoveryWrites,
+  }), key);
+  const lamp = {
+    id: 'lamp', definition: { id: 'core.lamp', version: 1 }, variant: 'default', deviceId: 'indicator', parameters: {},
+    transform: { position: { x: 120, y: 140 }, rotation: 90, mirrorX: true },
+    label: 'Indicator', markings: { showDeviceName: true, showLabel: true, showTerminals: true, terminalLabels: { p1: 'IN' } },
+  } satisfies Project['sheets'][number]['instances'][number];
+  const wire = {
+    id: 'lead', from: { kind: 'port', instanceId: lamp.id, portId: 'p1' },
+    to: { kind: 'dangling', position: { x: 300, y: 160 } }, waypoints: [],
+  } satisfies Project['sheets'][number]['wires'][number];
+  const sheet = {
+    id: 'sheet', name: 'Sheet 1', page: { width: 900, height: 500, unit: 'du' },
+    instances: [lamp], junctions: [], wires: [wire], annotations: [],
+  } satisfies Project['sheets'][number];
+  const before: Project = {
+    format: 'circuit-project', formatVersion: 1, modelSet: { id: 'core.dc', version: 1 },
+    projectId: 'symbol_coordinates', title: 'Indicator position', revision: 7,
+    devices: [{ id: 'indicator', name: 'H1', kind: 'lamp', parameters: { color: 'amber' }, initial: {} }], sheets: [sheet],
+  };
+  await open(page);
+  await Promise.all([
+    page.waitForEvent('dialog', { timeout: 5_000 }).then(async dialog => {
+      const expected = dialog.type() === 'prompt' && dialog.defaultValue() === 'Cancel';
+      if (expected) await dialog.accept('Discard');
+      else await dialog.dismiss();
+      expect(expected).toBe(true);
+    }),
+    page.getByLabel('Open circuit file', { exact: true }).setInputFiles({
+      name: 'symbol-coordinates.circuit.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(before)),
+    }),
+  ]);
+  await expect.poll(() => graph(page)).toEqual(before);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await expect(button('New')).toBeEnabled();
+  await revealObjects(page);
+  const activate = async (control: ReturnType<typeof button>) => {
+    await control.focus();
+    await expect(control).toBeFocused();
+    await page.keyboard.press('Enter');
+  };
+  const object = button('H1 · Lamp');
+  const selected = page.locator(`svg[data-canvas] [data-instance="${lamp.id}"]`);
+  const expectSelected = async () => {
+    await expect(object).toHaveAttribute('aria-pressed', 'true');
+    await expect(selected).toHaveClass('selected');
+  };
+  await activate(object);
+  await expectSelected();
+  const inspector = page.getByRole('complementary', { name: 'Inspector and wiring', exact: true });
+  await activate(inspector.getByText('Exact symbol position', { exact: true }));
+  const x = inspector.getByRole('spinbutton', { name: 'Symbol X', exact: true });
+  const y = inspector.getByRole('spinbutton', { name: 'Symbol Y', exact: true });
+  const submit = inspector.getByRole('button', { name: 'Move to position', exact: true });
+  await expect(x).toHaveValue('120');
+  await expect(y).toHaveValue('140');
+  await expect(submit).toBeEnabled();
+  await page.clock.runFor(301);
+  const settled = await recovery();
+  expect(settled.bytes).toBe(await page.getByTestId('project-json').textContent());
+  expect(settled.writes).toBeGreaterThan(0);
+
+  for (const [xValue, yValue, missing] of [['', '140', x], ['120', '', y]] as const) {
+    await x.fill(xValue);
+    await y.fill(yValue);
+    await activate(submit);
+    await expect(missing).toBeFocused();
+    expect(await x.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(xValue === '');
+    expect(await y.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(yValue === '');
+    await page.clock.runFor(301);
+    await expectSelected();
+    await expect(button('Undo (0)')).toBeDisabled();
+    await expect(button('Redo (0)')).toBeDisabled();
+    expect(await graph(page)).toEqual(before);
+    expect(await recovery()).toEqual(settled);
+  }
+
+  await x.fill('0');
+  await y.fill('0');
+  await activate(submit);
+  await expect(button('Undo (1)')).toBeEnabled();
+  await expect(button('Redo (0)')).toBeDisabled();
+  await expectSelected();
+  expect(await graph(page)).toEqual({ ...before, revision: before.revision + 1, sheets: [{
+    ...sheet, instances: [{ ...lamp, transform: { ...lamp.transform, position: { x: 0, y: 0 } } }],
+    wires: [{ ...wire, waypoints: [{ x: 300, y: 20 }] }],
+  }] });
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({
+    bytes: await page.getByTestId('project-json').textContent(), writes: settled.writes + 1,
+  });
+
+  await button('Undo (1)').click();
+  await expect(button('Undo (0)')).toBeDisabled();
+  await expect(button('Redo (1)')).toBeEnabled();
+  expect(await graph(page)).toEqual({ ...before, revision: before.revision + 2 });
+});
