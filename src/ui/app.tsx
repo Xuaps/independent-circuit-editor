@@ -107,6 +107,15 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     if (joinSide.current) joinSide.current.value = '';
     if (joinEndpoint.current) joinEndpoint.current.value = '';
   }, [selectedWireId]);
+  const previousJunctionId = useRef<string | undefined>(undefined);
+  const junctionX = useRef<HTMLInputElement>(null), junctionY = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const previous = previousJunctionId.current;
+    previousJunctionId.current = junction?.id;
+    if (previous === undefined || !junction || previous === junction.id) return;
+    if (junctionX.current) junctionX.current.value = String(junction.position.x);
+    if (junctionY.current) junctionY.current.value = String(junction.position.y);
+  }, [junction]);
   const selectedAnnotation = sheet.annotations.find(a => a.id === selection[0]);
   const [routeDraft, setRouteDraft] = useState<WireRouteDraft | null>(null);
   const [staleRoute, setStaleRoute] = useState<Pick<WireRouteDraft, 'design' | 'wireId'> | null>(null);
@@ -541,7 +550,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
         <div lang="en">
         {selection.length > 1 && <p>Multiple selection: transforms support symbols only. Copy supports symbols, wires and junctions. Annotations cannot move/copy.</p>}
         {current && <InstanceInspector key={`${current.id}:${project.revision}`} instance={current} project={project} send={send} select={setSelection}/>}
-        {junction && <form onSubmit={e => { const d = form(e); void send({ kind: 'relocate', id: junction.id, position: { x: number(d, 'x'), y: number(d, 'y') } }); }}><p>Junction ID: <code>{junction.id}</code>. Explicit relocation replaces its ID and remaps all incident wire ends. Undo restores the original.</p><label>Junction X<input name="x" type="number" required defaultValue={junction.position.x}/></label><label>Junction Y<input name="y" type="number" required defaultValue={junction.position.y}/></label><button>Replace junction at position</button></form>}
+        {junction && <form onSubmit={e => { const d = form(e); void send({ kind: 'relocate', id: junction.id, position: { x: number(d, 'x'), y: number(d, 'y') } }); }}><p>Junction ID: <code>{junction.id}</code>. Explicit relocation replaces its ID and remaps all incident wire ends. Undo restores the original.</p><label>Junction X<input ref={junctionX} name="x" type="number" required defaultValue={junction.position.x}/></label><label>Junction Y<input ref={junctionY} name="y" type="number" required defaultValue={junction.position.y}/></label><button>Replace junction at position</button></form>}
         {selectedAnnotation && <p>Text: {selectedAnnotation.text}. Annotation movement/update is unavailable; delete and add explicitly if needed.</p>}
         {project.devices.filter(d => selection.includes(d.id)).map(d => <p key={d.id}>Selected shared device {d.name} ({d.id}); deleting it unbinds all symbols rather than removing them.</p>)}
         <details className="wiring-details" open={!!selectedWire}><summary>Explicit wiring</summary><h2>Explicit wiring</h2><p>Terminals stay accessible when markings are hidden. Connected counts refer to stored wire ends.</p>
