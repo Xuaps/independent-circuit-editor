@@ -266,7 +266,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   }
   function remove() {
     if (!selection.length) return;
-    if (window.confirm('Remove selected objects? Incident wire ends will become explicitly dangling. Devices are removed only when selected in the device list.')) void send({ kind: 'delete', ids: selection, policy: 'detach' });
+    if (window.confirm(drawing.confirmDelete)) void send({ kind: 'delete', ids: selection, policy: 'detach' });
   }
   function junctionPress(event: ReactMouseEvent<SVGSVGElement>, pointerId: number): JunctionPress | undefined {
     if (!event.isTrusted || event.button !== 0 || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
@@ -563,7 +563,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
         {selection.length > 0 && <fieldset lang="en" className="selection-actions" disabled={view.mode !== 'Editing'}>
           <button onClick={() => transformSelection({ rotationDelta: -90 })}>Rotate left 90°</button>
           <button onClick={() => transformSelection({ rotationDelta: 90 })}>Rotate right 90°</button>
-          <button onClick={mirrorX}>Mirror X</button><button disabled={!selection.length} onClick={() => void send({ kind: 'copy', ids: selection })}>Duplicate independent</button><button disabled={!selection.length} onClick={remove}>Delete selection</button>
+          <button onClick={mirrorX}>Mirror X</button><button disabled={!selection.length} onClick={() => void send({ kind: 'copy', ids: selection })}>Duplicate independent</button><button disabled={!selection.length} lang={language} onClick={remove}>{drawing.deleteSelection}</button>
         </fieldset>}
         </fieldset>
         <details className="advanced-workspace"><summary>{drawing.advanced}</summary>

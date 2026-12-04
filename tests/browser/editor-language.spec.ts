@@ -155,6 +155,23 @@ test('Spanish example, draft, Undo, live worker and exact downloaded-file reopen
   expect(placed.sheets[0]!.instances.filter(instance => !sourceIds.has(instance.id))).toMatchObject([
     { definition: { id: 'core.lamp' }, transform: { position: { x: 600, y: 400 } } },
   ]);
+  const list = page.getByText('Lista de objetos', { exact: true });
+  await list.click();
+  await button(page, 'S1 · Pulsador NA').click();
+  await expect(page.locator('[data-instance="instance_start"]')).toHaveClass('selected');
+  await list.click();
+  await expect(button(page, 'Eliminar selección')).toBeEnabled();
+  const dismissedDelete = page.waitForEvent('dialog', { timeout: 5000 }).then(async dialog => {
+    const kind = dialog.type(), message = dialog.message();
+    await dialog.dismiss();
+    expect(kind).toBe('confirm');
+    expect(message).toContain('¿Eliminar los objetos seleccionados?');
+    expect(message).toContain('Los extremos de los cables conectados quedarán sueltos (sin conectar).');
+  });
+  await Promise.all([dismissedDelete, canvas.press('Delete')]);
+  expect(await graph(page)).toEqual(placed);
+  await expect(button(page, 'Deshacer (1)')).toBeEnabled();
+  await expect(button(page, 'Rehacer (0)')).toBeDisabled();
   await expect.poll(() => recovery(page)).not.toBeNull();
   await expect.poll(async () => JSON.parse((await recovery(page))!)).toEqual(placed);
   const beforeSwitch = await recovery(page);
