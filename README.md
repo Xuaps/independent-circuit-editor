@@ -68,7 +68,7 @@ One **Undo** reverses each applied change.
 - Relay, A/B selector, and timed contacts can bind explicitly to a compatible device to share its state. Binding does not connect wires.
 - Deterministic Run, Pause, Step, Resume, Stop, and Reset behavior
 - Browser save/open/download, best-effort local recovery, SVG export, and print
-- Production service worker for same-origin offline reload
+- Offline reload of the production editor at the same origin: load it successfully online first and wait for **Offline ready** in Files.
 - Shared-core CLI validation, editing, inspection, and scenario verification
 
 See [documented limitations](docs/LIMITATIONS.md) before relying on the application.
