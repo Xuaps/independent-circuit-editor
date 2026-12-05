@@ -2,6 +2,7 @@ import { browseParts, revealObjects, advanced, moreFiles, reveal } from './helpe
 import { graph, open, place, connect, node, bind, observeBrowser } from './helpers/authoring';
 import { test, expect, errors, type Page } from '@playwright/test';
 import type { Project } from '../../src/core/domain/types';
+import { wireRouteFixture } from '../fixtures/wire-route';
 import { build } from 'esbuild';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -484,7 +485,188 @@ test('drag projects symbol, ports and incident wire together; Escape discards pr
   await expect.poll(async () => (await graph(page)).revision).toBe(before.revision + 1);
 });
 
-declare global { interface Window { symbolMoveRecoveryWrites: number; connectEndpointRecoveryWrites: number } }
+type SymbolPointerSample = {
+  type: string; id: number; pointerType: string; button: number; buttons: number; trusted: boolean;
+  target: string | null; canvas: boolean; x: number | null; y: number | null;
+};
+declare global {
+  interface Window {
+    symbolMoveRecoveryWrites: number;
+    connectEndpointRecoveryWrites: number;
+    symbolDragRecoveryWrites: number;
+    symbolDragPointers: SymbolPointerSample[];
+  }
+}
+
+test('secondary mouse selects a wired symbol without capturing or projecting a drag', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install();
+  await page.addInitScript(key => {
+    const setItem = Storage.prototype.setItem;
+    window.symbolDragRecoveryWrites = 0;
+    window.symbolDragPointers = [];
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.symbolDragRecoveryWrites++;
+    };
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) {
+      document.addEventListener(type, raw => {
+        if (!(raw instanceof PointerEvent)) return;
+        const canvas = document.querySelector<SVGSVGElement>('svg[data-canvas]');
+        const target = raw.target instanceof Element ? raw.target : null;
+        const matrix = canvas?.getScreenCTM();
+        const point = matrix ? new DOMPoint(raw.clientX, raw.clientY).matrixTransform(matrix.inverse()) : null;
+        window.symbolDragPointers.push({
+          type, id: raw.pointerId, pointerType: raw.pointerType, button: raw.button, buttons: raw.buttons, trusted: raw.isTrusted,
+          target: target?.closest('[data-instance]')?.getAttribute('data-instance') ?? null,
+          canvas: !!canvas && target?.closest('svg[data-canvas]') === canvas,
+          x: point ? Math.round(point.x / 10) * 10 : null, y: point ? Math.round(point.y / 10) * 10 : null,
+        });
+      }, { capture: true, passive: true });
+    }
+  }, key);
+  const recovery = () => page.evaluate(key => ({ bytes: localStorage.getItem(key), writes: window.symbolDragRecoveryWrites }), key);
+  const fixture = wireRouteFixture();
+  const source = fixture.sheets[0]!.instances.find(i => i.id === 'source')!;
+  const lamp = fixture.sheets[0]!.instances.find(i => i.id === 'lamp')!;
+  const wire = {
+    id: 'feed', from: { kind: 'port', instanceId: 'source', portId: 'plus' },
+    to: { kind: 'port', instanceId: 'lamp', portId: 'p1' }, waypoints: [],
+  } satisfies Project['sheets'][number]['wires'][number];
+  const sheet = {
+    ...fixture.sheets[0]!, junctions: [], wires: [wire], instances: [
+      { ...source, transform: { position: { x: 100, y: 230 }, rotation: 0, mirrorX: false } },
+      { ...lamp, transform: { position: { x: 420, y: 200 }, rotation: 0, mirrorX: false } },
+    ],
+  } satisfies Project['sheets'][number];
+  const before = {
+    ...fixture, projectId: 'symbol_secondary_drag', title: 'Wired symbol drag', sheets: [sheet],
+    devices: fixture.devices.filter(d => d.id === 'source_device' || d.id === 'lamp_device'),
+  };
+  await open(page);
+  await Promise.all([
+    page.waitForEvent('dialog', { timeout: 5_000 }).then(async dialog => {
+      const expected = dialog.type() === 'prompt' && dialog.defaultValue() === 'Cancel';
+      if (expected) await dialog.accept('Discard');
+      else await dialog.dismiss();
+      expect(expected).toBe(true);
+    }),
+    page.getByLabel('Open circuit file', { exact: true }).setInputFiles({
+      name: 'wired-symbol-drag.circuit.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(before)),
+    }),
+  ]);
+  await expect.poll(() => graph(page)).toEqual(before);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await expect(button('New')).toBeEnabled();
+  await expect(button('Select / Cancel (Escape)')).toHaveAttribute('aria-pressed', 'true');
+  const canvas = page.locator('svg[data-canvas]');
+  const symbol = canvas.locator('[data-instance="source"]');
+  const transform = symbol.locator('..');
+  const wireLine = canvas.locator('[data-wire="feed"] polyline');
+  const inputs = (since: number) => page.evaluate(since => window.symbolDragPointers.slice(since), since);
+  const stamp = () => page.evaluate(() => window.symbolDragPointers.length);
+  const capture = (id: number) => canvas.evaluate((svg, id) => svg.hasPointerCapture(id), id);
+  const screen = (x: number, y: number) => canvas.evaluate((svg: SVGSVGElement, p) => {
+    const matrix = svg.getScreenCTM();
+    if (!matrix) throw new Error('No drawing projection');
+    const point = new DOMPoint(p.x, p.y).matrixTransform(matrix);
+    const x = Math.round(point.x), y = Math.round(point.y);
+    const target = document.elementFromPoint(x, y);
+    return { x, y, canvas: target?.closest('svg[data-canvas]') === svg,
+      body: target?.closest('[data-instance]')?.getAttribute('data-instance') ?? null };
+  }, { x, y });
+  const geometry = async (position: { x: number; y: number }, route: string) => {
+    await expect(transform).toHaveAttribute('transform', `translate(${position.x} ${position.y}) rotate(0) scale(1 1)`);
+    for (const [port, x, y] of [
+      ['source/plus', position.x, position.y - 30], ['source/minus', position.x, position.y + 30], ['lamp/p1', 400, 200],
+    ] as const) {
+      const circle = canvas.locator(`circle[data-port="${port}"]`);
+      await expect(circle).toHaveAttribute('cx', String(x));
+      await expect(circle).toHaveAttribute('cy', String(y));
+    }
+    await expect(wireLine).toHaveAttribute('points', route);
+  };
+  const start = { x: 100, y: 230 }, moved = { x: 150, y: 270 };
+  const straight = '100,200 400,200', preview = '150,240 400,200', elbow = '150,240 400,240 400,200';
+  await symbol.scrollIntoViewIfNeeded();
+  await expect(symbol).not.toHaveClass('selected');
+  await geometry(start, straight);
+  await expect(button('Undo (0)')).toBeDisabled();
+  await expect(button('Redo (0)')).toBeDisabled();
+  await page.clock.runFor(301);
+  const json = page.getByTestId('project-json');
+  const settled = await recovery();
+  expect(settled.bytes).toBe(await json.textContent());
+  expect(settled.writes).toBeGreaterThan(0);
+
+  const heldDrag = async (mouseButton: 'right' | 'left') => {
+    const startPoint = await screen(start.x, start.y);
+    expect(startPoint).toMatchObject({ canvas: true, body: 'source' });
+    await page.mouse.move(startPoint.x, startPoint.y);
+    const since = await stamp();
+    const secondary = mouseButton === 'right';
+    const heldButtons = secondary ? 2 : 1;
+    let pointerId: number | undefined;
+    try {
+      await page.mouse.down({ button: mouseButton });
+      const down = (await inputs(since)).find(sample => sample.type === 'pointerdown');
+      if (!down) throw new Error(`Missing trusted ${mouseButton} pointerdown over the drawn body`);
+      pointerId = down.id;
+      expect(down).toMatchObject({ pointerType: 'mouse', button: secondary ? 2 : 0, buttons: heldButtons,
+        trusted: true, target: 'source', canvas: true, ...start });
+      expect(await capture(down.id)).toBe(!secondary);
+      await expect(symbol).toHaveClass('selected');
+      const target = await screen(moved.x, moved.y);
+      expect(target.canvas).toBe(true);
+      await page.mouse.move(target.x, target.y);
+      const held = (await inputs(since)).filter(sample => sample.id === down.id).slice(1);
+      const moveIndex = held.findIndex(sample => sample.type === 'pointermove' && sample.x === moved.x && sample.y === moved.y);
+      expect(moveIndex, `Missing ${mouseButton}-held pointermove to the distinct snapped position: ${JSON.stringify(held)}`).toBeGreaterThanOrEqual(0);
+      expect(held[moveIndex]).toMatchObject({ pointerType: 'mouse', buttons: heldButtons, trusted: true, canvas: true });
+      expect(held.some(sample => ['pointerup', 'pointercancel', 'lostpointercapture'].includes(sample.type))).toBe(false);
+      expect(await capture(down.id)).toBe(!secondary);
+      await geometry(secondary ? start : moved, secondary ? straight : preview);
+      expect(await graph(page)).toEqual(before);
+      await expect(button('Undo (0)')).toBeDisabled();
+      await expect(button('Redo (0)')).toBeDisabled();
+    } finally {
+      await page.mouse.up({ button: mouseButton });
+    }
+    const ending = (await inputs(since)).find(sample => sample.id === pointerId && ['pointerup', 'pointercancel'].includes(sample.type));
+    if (!secondary || ending?.type === 'pointerup') {
+      expect(ending).toMatchObject({ type: 'pointerup', pointerType: 'mouse', button: secondary ? 2 : 0,
+        buttons: 0, trusted: true, canvas: true, ...moved });
+    }
+    if (secondary) console.log(`Symbol secondary drag release: ${ending?.type ?? 'not observed'} after trusted down and held move`);
+  };
+  await heldDrag('right');
+  await page.clock.runFor(301);
+  await expect(symbol).toHaveClass('selected');
+  await geometry(start, straight);
+  expect(await graph(page)).toEqual(before);
+  await expect(button('Undo (0)')).toBeDisabled();
+  await expect(button('Redo (0)')).toBeDisabled();
+  expect(await recovery()).toEqual(settled);
+
+  await heldDrag('left');
+  const expected = { ...before, revision: before.revision + 1, sheets: [{
+    ...sheet,
+    instances: [{ ...sheet.instances[0]!, transform: { ...sheet.instances[0]!.transform, position: moved } }, sheet.instances[1]!],
+    wires: [{ ...wire, waypoints: [{ x: 400, y: 240 }] }],
+  }] };
+  await expect.poll(() => graph(page)).toEqual(expected);
+  await geometry(moved, elbow);
+  await expect(button('Undo (1)')).toBeEnabled();
+  await expect(button('Redo (0)')).toBeDisabled();
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({ bytes: await json.textContent(), writes: settled.writes + 1 });
+  await button('Undo (1)').click();
+  await expect.poll(() => graph(page)).toEqual({ ...before, revision: before.revision + 2 });
+  await geometry(start, straight);
+  await expect(button('Undo (0)')).toBeDisabled();
+  await expect(button('Redo (1)')).toBeEnabled();
+});
 
 test('Connect endpoints requires fresh choices after guarded Open even when endpoint IDs are reused', async ({ page }) => {
   const key = 'independent-circuit:recovery:v1';

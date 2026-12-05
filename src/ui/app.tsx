@@ -359,7 +359,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     if (view.mode !== 'Editing' || tool !== 'select') return;
     event.preventDefault(); event.stopPropagation(); select(instance.id, event.shiftKey);
     if (event.button === 0) svg.current?.focus({ preventScroll: true });
-    if (event.shiftKey) return;
+    if (event.shiftKey || (event.pointerType === 'mouse' && event.button !== 0)) return;
     drag.current = { id: instance.id, pointerId: event.pointerId, start: world(event), original: instance.transform.position };
     svg.current?.setPointerCapture(event.pointerId);
   }
