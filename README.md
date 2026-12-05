@@ -35,6 +35,8 @@ When ready, open **More files** and pick a lesson. If prompted, type **Discard**
 3. In **Build → Object list**, select **Unassigned · Linked selector contact (2 terminals)**. In the Selection inspector, choose **LessonSelector · selectorAB** under **Bound device**, then **Apply binding**. This shares the selector's position; the two lamp branches are already wired.
 4. Choose **Run** and find **LessonSelector** under **A/B selector controls**. Predict which lamp will light before each change. At **Committed position: A**, only **LampA** lights. Choose **Select B** and wait for committed B: only **LampB** lights. Choose **Select A** to return to LampA only. Use **Stop simulation** when done.
 
+If **Run** reports `MISSING_CONTROLLER` for a known A/B selector device in **Inspector and wiring → Diagnostics / preflight**, note the reported device ID. If editing is locked, choose **Stop simulation**. Select a placed **A/B selector (controller)** and compare its **Device ID** under **Selection inspector → Technical identity** with the reported ID. Use the actual ID, not the device name or the current **Bound device** choice. If you’re unsure which device is involved, leave the design unchanged. Running again rechecks readiness; it does not repair the design.
+
 These lessons use an ideal 24 V DC model. They do not demonstrate physical switching, hardware timing, or safety.
 
 While a lesson is running, a `lit: false` value under **Live values and electrical details → Committed observables** means the model reports that lamp off, not why. Terminal cues show potential, not current.
