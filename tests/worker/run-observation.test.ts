@@ -105,7 +105,7 @@ it('separates an unclassified shift at a fixed failure total and unchanged failu
   }
   expect([tally.count(A, unclassifiedTuple), tally.total(A, 'failed')]).toEqual([1, 50]);
   expect([tally.count(B, unclassifiedTuple), tally.total(B, 'failed')]).toEqual([6, 50]);
-  const cells = (release: string) => [transportTuple, unclassifiedTuple].map(tuple =>
+  const cells = (release: string) => ([transportTuple, unclassifiedTuple] as const).map(tuple =>
     (['lt100', '100-499'] as const).map(bucket => tally.count(release, tuple, bucket)));
   expect(cells(A)).toEqual([[19, 30], [1, 0]]);
   expect(cells(B)).toEqual([[16, 28], [4, 2]]);
