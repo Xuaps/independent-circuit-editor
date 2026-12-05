@@ -285,6 +285,126 @@ test('explicit wire split requires both coordinates but accepts zero and undoes 
   expect(await graph(page)).toEqual({ ...before, revision: before.revision + 2 });
 });
 
+test('incomplete cursor keeps a dangling start and does not seed a new Split draft', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install();
+  await page.addInitScript(key => {
+    window.wireSplitRecoveryWrites = 0;
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.wireSplitRecoveryWrites++;
+    };
+  }, key);
+  const recovery = () => page.evaluate(key => ({ bytes: localStorage.getItem(key), writes: window.wireSplitRecoveryWrites }), key);
+  const history = async (undo: number, redo: number) => {
+    for (const [action, depth] of [['Undo', undo], ['Redo', redo]] as const) {
+      const control = button(page, `${action} (${depth})`);
+      if (depth) await expect(control).toBeEnabled();
+      else await expect(control).toBeDisabled();
+    }
+  };
+  const dangling = (x: number, y: number) => ({ kind: 'dangling' as const, position: { x, y } });
+  // Both the coerced (0,160) and the frozen (120,160) are legal dangling ends
+  // and strictly inside the first wire, so planner refusal cannot hide either error.
+  const a = { id: 'a', from: dangling(-80, 160), to: dangling(520, 160), waypoints: [] };
+  const b = { id: 'b', from: dangling(180, 360), to: dangling(520, 360), waypoints: [] };
+  const sheet: Project['sheets'][number] = {
+    id: 'sheet', name: 'Sheet 1', page: { width: 900, height: 500, unit: 'du' },
+    instances: [], junctions: [{ id: 'branch', position: { x: 300, y: 260 } }], wires: [a, b], annotations: [],
+  };
+  const before: Project = {
+    format: 'circuit-project', formatVersion: 1, modelSet: { id: 'core.dc', version: 1 },
+    projectId: 'cursor_wire', title: 'Cursor wire fixture', revision: 7, devices: [], sheets: [sheet],
+  };
+  await open(page);
+  await openFile(page, Buffer.from(JSON.stringify(before)));
+  await expect.poll(() => graph(page)).toEqual(before);
+  await expect(button(page, 'New')).toBeEnabled();
+  await revealObjects(page); await advanced(page);
+  await reveal(page, 'Explicit wiring'); await reveal(page, 'Terminal / junction actions');
+  const inspector = page.getByRole('complementary', { name: 'Inspector and wiring', exact: true });
+  const start = inspector.getByRole('button', { name: 'Junction 1 (300,260) · explicit node', exact: true });
+  const finish = inspector.getByRole('button', { name: 'Finish dangling at cursor', exact: true });
+  const cursorX = page.getByLabel('Cursor X', { exact: true }), cursorY = page.getByLabel('Cursor Y', { exact: true });
+  const splitX = inspector.getByLabel('Split X', { exact: true }), splitY = inspector.getByLabel('Split Y', { exact: true });
+  const branch = inspector.getByRole('combobox', { name: 'Optional branch from terminal', exact: true });
+  const submit = inspector.getByRole('button', { name: 'Split / join explicitly', exact: true });
+  const wireTool = page.getByRole('navigation', { name: 'Drawing tools', exact: true }).getByRole('button', { name: 'Wire (W)', exact: true });
+  const json = page.getByTestId('project-json');
+  const activate = async (control: typeof start) => {
+    await control.focus();
+    await expect(control).toBeFocused();
+    await page.keyboard.press('Enter');
+  };
+  await page.clock.runFor(301);
+  const settled = await recovery();
+  expect(settled.bytes).toBe(await json.textContent());
+  expect(settled.writes).toBeGreaterThan(0);
+
+  await cursorX.fill('120'); await cursorY.fill('160');
+  await activate(start);
+  await expect(start).toHaveAttribute('aria-pressed', 'true');
+  await cursorX.fill('');
+  await expect(finish).toBeEnabled();
+  await activate(finish);
+  await page.clock.runFor(301);
+  expect(await graph(page)).toEqual(before);
+  expect(await recovery()).toEqual(settled);
+  await history(0, 0);
+  await expect(cursorX).toHaveValue('');
+  await expect(start).toHaveAttribute('aria-pressed', 'true');
+  await expect(wireTool).toHaveAttribute('aria-pressed', 'true');
+  await expect(canvas(page).locator('g[pointer-events="none"] > polyline')).toHaveAttribute('points', '300,260 120,260 120,160');
+
+  await cursorX.fill('0');
+  await activate(finish);
+  await history(1, 0);
+  await expect(start).toHaveAttribute('aria-pressed', 'false');
+  const after = await graph(page);
+  const added = after.sheets[0]!.wires.filter(w => w.id !== a.id && w.id !== b.id);
+  expect(added).toHaveLength(1);
+  const wires = [...sheet.wires, { id: added[0]!.id, from: { kind: 'junction' as const, junctionId: 'branch' },
+    to: dangling(0, 160), waypoints: [{ x: 0, y: 260 }] }].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  expect(after).toEqual({ ...before, revision: before.revision + 1, sheets: [{ ...sheet, wires }] });
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({ bytes: await json.textContent(), writes: settled.writes + 1 });
+  await activate(button(page, 'Undo (1)'));
+  await history(0, 1);
+  const undone = { ...before, revision: before.revision + 2 };
+  expect(await graph(page)).toEqual(undone);
+  await page.clock.runFor(301);
+  const undoRecovery = await recovery();
+  expect(undoRecovery).toEqual({ bytes: await json.textContent(), writes: settled.writes + 2 });
+
+  // Selection consumes the Wire tool by design. Start a newly mounted Split only
+  // now, after independently witnessing the still-armed refused Finish.
+  await expect(splitX).toHaveCount(0);
+  await cursorX.fill('120'); await cursorX.fill('');
+  await activate(button(page, 'Wire 1'));
+  await expect(splitX).toHaveValue(''); await expect(splitY).toHaveValue('');
+  await activate(submit);
+  await expect(splitX).toBeFocused();
+  expect(await splitX.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(true);
+  expect(await splitY.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(true);
+  await page.clock.runFor(301);
+  expect(await graph(page)).toEqual(undone);
+  expect(await recovery()).toEqual(undoRecovery);
+  await history(0, 1);
+
+  await splitX.fill('120'); await splitY.fill('160'); await branch.selectOption('branch');
+  await cursorX.fill('170'); await cursorY.fill(''); await cursorY.fill('230');
+  await expect(splitX).toHaveValue('120'); await expect(splitY).toHaveValue('160');
+  await expect(branch).toHaveValue('branch');
+  await activate(button(page, 'Wire 2'));
+  await expect(splitX).toHaveValue(''); await expect(splitY).toHaveValue(''); await expect(branch).toHaveValue('');
+  await page.clock.runFor(301);
+  expect(await graph(page)).toEqual(undone);
+  expect(await recovery()).toEqual(undoRecovery);
+  await history(0, 1);
+});
+
 test('changing the selected wire clears only its unsubmitted split coordinates and branch', async ({ page }) => {
   const key = 'independent-circuit:recovery:v1';
   await page.clock.install();
