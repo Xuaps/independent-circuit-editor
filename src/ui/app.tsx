@@ -85,6 +85,10 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   const missingTimer = profile < 4 && query && (matchesPart(timerCoilId) || matchesPart(timedContactId));
   const missingTimedNc = profile < 5 && query && matchesPart(timedNcContactId);
   const [position, setPosition] = useState<Point>({ x: 100, y: 100 }), [wireStart, setWireStart] = useState<Endpoint | null>(null);
+  useLayoutEffect(() => {
+    // Drop a removed start rather than hiding it until Redo restores the endpoint.
+    if (wireStart && !endpointPosition(sheet, wireStart, profile)) setWireStart(null);
+  }, [sheet, profile, wireStart]);
   const [notice, setNotice] = useState<DrawingNotice>('initial'), [issues, setIssues] = useState<readonly import('../core/domain/types').Diagnostic[]>([]);
   const [inspect, setInspect] = useState(false), [annotation, setAnnotation] = useState('Note');
   const [placementRotation, setPlacementRotation] = useState<Transform['rotation']>(0), [placementMirror, setPlacementMirror] = useState(false);

@@ -2,9 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import type { Point, Project } from '../../src/core/domain/types';
 import { expectedDetour, horizontalDetour, horizontalRouteWire, routeWire, wireRouteFixture } from '../fixtures/wire-route';
-import { graph, open, revealObjects } from './helpers/authoring';
+import { advanced, graph, node, open, reveal, revealObjects } from './helpers/authoring';
 
-declare global { interface Window { wireSplitRecoveryWrites: number } }
+declare global { interface Window { wireSplitRecoveryWrites: number; wireStartRecoveryWrites: number } }
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const canvas = (page: Page) => page.locator('svg[data-canvas]');
@@ -699,4 +699,163 @@ test('direct junction selection reseeds only the replacement coordinates from th
   await button(page, 'Undo (1)').click();
   await expectUnchanged(page, { ...before, revision: before.revision + 2 });
   await expect(button(page, 'Redo (1)')).toBeEnabled();
+});
+
+test('Undo drops a removed Wire start without rearming it on Redo', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install();
+  await page.addInitScript(key => {
+    const setItem = Storage.prototype.setItem;
+    window.wireStartRecoveryWrites = 0;
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.wireStartRecoveryWrites++;
+    };
+  }, key);
+  const recovery = () => page.evaluate(key => ({ bytes: localStorage.getItem(key), writes: window.wireStartRecoveryWrites }), key);
+  const json = page.getByTestId('project-json');
+  const base = wireRouteFixture();
+  const sheet = {
+    ...base.sheets[0]!, junctions: [], wires: [],
+    instances: base.sheets[0]!.instances.filter(i => i.id === 'source' || i.id === 'lamp').map(i => ({
+      ...i, transform: { ...i.transform, position: i.id === 'source' ? { x: 100, y: 230 } : { x: 420, y: 200 }, rotation: 0 as const },
+    })),
+  };
+  const before = {
+    ...base, projectId: 'wire_start_undo', title: 'Wire start through Undo', sheets: [sheet],
+    devices: base.devices.filter(d => d.id === 'source_device' || d.id === 'lamp_device'),
+  };
+  await open(page);
+  await openFile(page, Buffer.from(JSON.stringify(before)));
+  await expect.poll(() => graph(page)).toEqual(before);
+  await expect(button(page, 'New')).toBeEnabled();
+
+  const drawing = page.getByRole('region', { name: 'Drawing workspace', exact: true });
+  const status = drawing.getByRole('status');
+  const inspector = page.getByRole('complementary', { name: 'Inspector and wiring', exact: true });
+  const history = page.getByRole('navigation', { name: 'History', exact: true });
+  const undo = (n: number) => history.getByRole('button', { name: `Undo (${n})`, exact: true });
+  const redo = (n: number) => history.getByRole('button', { name: `Redo (${n})`, exact: true });
+  const keys = async (control: ReturnType<typeof button>) => {
+    await control.focus();
+    await expect(control).toBeFocused();
+    await page.keyboard.press('Enter');
+  };
+  const wireTool = drawing.getByRole('button', { name: 'Wire (W)', exact: true });
+  const preview = canvas(page).locator('polyline[stroke-dasharray="5 3"]');
+  const actions = inspector.getByText('Terminal / junction actions', { exact: true }).locator('..');
+  const finish = actions.getByRole('button', { name: 'Finish dangling at cursor', exact: true });
+  const sourceAction = actions.getByRole('button', { name: /^Supply .+ \(plus\) \[source\] · 0 wires$/ });
+  const applied = 'Edit applied as one undo transaction.';
+  const started = 'Wire start selected. Choose another explicit terminal/junction or a dangling point.';
+  const noStart = async () => {
+    await expect(wireTool).toHaveAttribute('aria-pressed', 'true');
+    await expect(finish).toBeDisabled();
+    await expect(actions.getByRole('button', { pressed: true })).toHaveCount(0);
+    await expect(preview).toHaveCount(0);
+  };
+
+  const point = { x: 250, y: 300 };
+  const junctionId = await node(page, point.x, point.y);
+  const withJunction = { ...before, revision: before.revision + 1, sheets: [{ ...sheet, junctions: [{ id: junctionId, position: point }] }] };
+  expect(await graph(page)).toEqual(withJunction);
+  const junction = canvas(page).locator('title').filter({ hasText: new RegExp(`^Explicit junction ${junctionId}$`) }).locator('..');
+  const junctionAction = actions.getByRole('button', { name: 'Junction 1 (250,300) · explicit node', exact: true });
+  await reveal(page, 'Explicit wiring');
+  await reveal(page, 'Terminal / junction actions');
+  await reveal(page, 'Page dimensions');
+  await advanced(page);
+  await wireTool.click();
+  await junction.locator('circle').click();
+  await expect(status).toHaveText(started);
+  const cursorX = inspector.getByRole('spinbutton', { name: 'Cursor X', exact: true });
+  const cursorY = inspector.getByRole('spinbutton', { name: 'Cursor Y', exact: true });
+  const x = await cursorX.inputValue(), y = await cursorY.inputValue();
+  const sameCursor = async () => {
+    await expect(cursorX).toHaveValue(x);
+    await expect(cursorY).toHaveValue(y);
+  };
+  const expectJunctionStart = async () => {
+    await expect(junction).toHaveClass('selected');
+    await expect(wireTool).toHaveAttribute('aria-pressed', 'true');
+    await expect(junctionAction).toHaveAttribute('aria-pressed', 'true');
+    await expect(finish).toBeEnabled();
+    await expect(preview).toHaveAttribute('points', `250,300 ${x},300 ${x},${y}`);
+    await sameCursor();
+  };
+  await expectJunctionStart();
+
+  await inspector.getByRole('spinbutton', { name: 'Page width', exact: true }).fill('940');
+  await keys(inspector.getByRole('button', { name: 'Apply page', exact: true }));
+  await expect.poll(() => graph(page)).toEqual({ ...withJunction, revision: before.revision + 2, sheets: [{
+    ...withJunction.sheets[0]!, page: { ...sheet.page, width: 940 },
+  }] });
+  await expectJunctionStart();
+  await keys(undo(2));
+  await expect.poll(() => graph(page)).toEqual({ ...withJunction, revision: before.revision + 3 });
+  await expect(undo(1)).toBeFocused();
+  await expect(redo(1)).toBeEnabled();
+  await expect(status).toHaveText(applied);
+  await expectJunctionStart();
+
+  await keys(undo(1));
+  await expect.poll(() => graph(page)).toEqual({ ...before, revision: before.revision + 4 });
+  await expect(junction).toHaveCount(0);
+  await expect(status).toHaveText(applied);
+  await noStart();
+  await sameCursor();
+  await keys(redo(2));
+  await expect.poll(() => graph(page)).toEqual({ ...withJunction, revision: before.revision + 5 });
+  await expect(junction).toHaveClass('selected');
+  await expect(redo(1)).toBeFocused();
+  await expect(junctionAction).toHaveAttribute('aria-pressed', 'false');
+  await expect(status).toHaveText(applied);
+  await noStart();
+  await sameCursor();
+  await keys(undo(1));
+  const preWire = { ...before, revision: before.revision + 6 };
+  await expect.poll(() => graph(page)).toEqual(preWire);
+  await expect(junction).toHaveCount(0);
+  await expect(status).toHaveText(applied);
+  await noStart();
+  await sameCursor();
+
+  // Settle the history write before measuring the first terminal, which is only a draft.
+  await page.clock.runFor(301);
+  const settled = await recovery();
+  expect(settled.bytes).toBe(await json.textContent());
+  expect(settled.writes).toBeGreaterThan(0);
+  await canvas(page).locator('[data-port="source/plus"]').click();
+  await expect(status).toHaveText(started);
+  await expect(sourceAction).toHaveAttribute('aria-pressed', 'true');
+  await expect(finish).toBeEnabled();
+  await expect(preview).toHaveAttribute('points', /^100,200 /);
+  await expect(wireTool).toHaveAttribute('aria-pressed', 'true');
+  await page.clock.runFor(301);
+  await expect(undo(0)).toBeDisabled();
+  await expect(redo(2)).toBeEnabled();
+  expect(await graph(page)).toEqual(preWire);
+  expect(await recovery()).toEqual(settled);
+
+  await canvas(page).locator('[data-port="lamp/p1"]').click();
+  await expect(undo(1)).toBeEnabled();
+  await expect(redo(0)).toBeDisabled();
+  await expect(status).toHaveText(applied);
+  await noStart();
+  const after = await graph(page);
+  const [wire] = after.sheets[0]!.wires;
+  expect(wire?.id).toBeTruthy();
+  expect(after).toEqual({ ...preWire, revision: preWire.revision + 1, sheets: [{ ...sheet, wires: [{
+    id: wire!.id, from: { kind: 'port', instanceId: 'source', portId: 'plus' }, to: { kind: 'port', instanceId: 'lamp', portId: 'p1' }, waypoints: [],
+  }] }] });
+  await expect(canvas(page).locator(`[data-wire="${wire!.id}"] polyline`)).toHaveAttribute('points', '100,200 400,200');
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({ bytes: await json.textContent(), writes: settled.writes + 1 });
+  await keys(undo(1));
+  await expect.poll(() => graph(page)).toEqual({ ...preWire, revision: preWire.revision + 2 });
+  await expect(undo(0)).toBeDisabled();
+  await expect(redo(1)).toBeEnabled();
+  await expect(wireTool).toHaveAttribute('aria-pressed', 'true');
+  await expect(preview).toHaveCount(0);
 });
