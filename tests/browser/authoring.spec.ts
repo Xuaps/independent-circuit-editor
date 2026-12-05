@@ -153,6 +153,111 @@ test('visible blank authoring makes a complete selfhold/lamp graph with delibera
   expect(browser.errors).toEqual([]); expect(browser.external).toEqual([]);
 });
 
+test('linked device rename refuses a blank name at the field and retains a single exact Undo for a valid rename', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  await page.clock.install();
+  await page.addInitScript(key => {
+    let writes = 0;
+    Object.defineProperty(window, 'deviceNameRecoveryWrites', { get: () => writes });
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) writes++;
+    };
+  }, key);
+  const recovery = () => page.evaluate(key => ({
+    bytes: localStorage.getItem(key),
+    writes: (window as Window & { deviceNameRecoveryWrites?: number }).deviceNameRecoveryWrites,
+  }), key);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await open(page);
+  expect(await graph(page)).toMatchObject({ title: 'Untitled circuit', revision: 0, devices: [], sheets: [{ instances: [], wires: [] }] });
+  await moreFiles(page);
+  const guard = page.waitForEvent('dialog', { timeout: 5_000 }).then(async dialog => {
+    const expected = dialog.type() === 'prompt' && dialog.defaultValue() === 'Cancel' &&
+      dialog.message() === 'Unsaved or unconfirmed work. Type Save, Discard, or Cancel. Only APPLIED form changes are saved.';
+    if (!expected) await dialog.dismiss();
+    expect(expected).toBe(true);
+    await dialog.accept('Discard');
+  });
+  await Promise.all([guard, button('Load example').click()]);
+  const before: Project = JSON.parse(await readFile(new URL('../../public/selfhold.circuit.json', import.meta.url), 'utf8'));
+  await expect.poll(() => graph(page)).toEqual(before);
+  await expect(page.getByTestId('file-status')).toHaveText('Design opened — unconfirmed. No overwrite handle associated. Only applied changes are saved.');
+  await expect(button('New')).toBeEnabled();
+  const relayId = 'device_relay';
+  expect(before.devices.find(device => device.id === relayId)?.name).toBe('K1');
+  const sheet = before.sheets[0]!;
+  expect(sheet.instances.filter(instance => instance.deviceId === relayId).map(({ id, label }) => ({ id, label }))).toEqual([
+    { id: 'instance_coil', label: 'Main relay' }, { id: 'instance_hold', label: 'Self-hold' }, { id: 'instance_pilot', label: 'Pilot contact' },
+  ]);
+  expect(sheet.wires).toHaveLength(13);
+  await revealObjects(page);
+  await button('K1 · Relay coil').click();
+  await expect(page.getByRole('heading', { name: 'K1 · Main relay', exact: true })).toBeVisible();
+  await reveal(page, 'Device settings and linked symbols');
+  const name = page.getByLabel('Device name', { exact: true });
+  const rename = button('Rename device');
+  await expect(name).toHaveValue('K1');
+
+  // The legitimate install can write recovery. Compare only after the loaded drawing settles.
+  const json = page.getByTestId('project-json');
+  await page.clock.runFor(301);
+  const settled = await recovery();
+  const settledWrites = settled.writes;
+  if (!settled.bytes || settledWrites === undefined) throw new Error('Expected the settled recovery record and write observer');
+  expect(settled.bytes).toBe(await json.textContent());
+  expect(settledWrites).toBeGreaterThan(0);
+  const expectUnchanged = async () => {
+    await page.clock.runFor(301);
+    expect(await graph(page)).toEqual(before);
+    await expect(button('Undo (0)')).toBeDisabled();
+    await expect(button('Redo (0)')).toBeDisabled();
+    expect(await recovery()).toEqual(settled);
+  };
+  await expectUnchanged();
+
+  await name.fill('');
+  const original = await name.elementHandle();
+  if (!original) throw new Error('Expected the mounted Device name input');
+  try {
+    await rename.focus();
+    await expect(rename).toBeFocused();
+    await rename.click();
+    expect(await original.evaluate(input => ({
+      missing: input instanceof HTMLInputElement && input.validity.valueMissing,
+      focused: input.isConnected && input.ownerDocument.activeElement === input,
+    }))).toEqual({ missing: true, focused: true });
+    await expect(name).toHaveValue('');
+  } finally { await original.dispose(); }
+  await expectUnchanged();
+
+  // Nonempty malformed input still reaches the existing command validation.
+  await name.fill('1K');
+  await rename.click();
+  await expect(page.getByRole('button', { name: /^INVALID_SHAPE:/ })).toBeVisible();
+  await expectUnchanged();
+
+  await name.fill('K_Renamed');
+  await rename.click();
+  const renamed = { ...before, revision: before.revision + 1,
+    devices: before.devices.map(device => device.id === relayId ? { ...device, name: 'K_Renamed' } : device) };
+  await expect.poll(() => graph(page)).toEqual(renamed);
+  await expect(page.getByRole('heading', { name: 'K_Renamed · Main relay', exact: true })).toBeVisible();
+  await expect(button('Undo (1)')).toBeEnabled();
+  await expect(button('Redo (0)')).toBeDisabled();
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({ bytes: await json.textContent(), writes: settledWrites + 1 });
+
+  await button('Undo (1)').click();
+  await expect.poll(() => graph(page)).toEqual({ ...before, revision: before.revision + 2 });
+  await expect(page.getByRole('heading', { name: 'K1 · Main relay', exact: true })).toBeVisible();
+  await expect(button('Undo (0)')).toBeDisabled();
+  await expect(button('Redo (1)')).toBeEnabled();
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({ bytes: await json.textContent(), writes: settledWrites + 2 });
+});
+
 test('real focus/key authoring, native property typing, rejected edits and escape preserve graph', async ({ page }) => {
   const browser = observeBrowser(page); await open(page);
   await browseParts(page, 'Relays');
