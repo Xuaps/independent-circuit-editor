@@ -374,7 +374,9 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     const d = drag.current;
     if (d?.pointerId !== event.pointerId) return;
     drag.current = null; setDragPreview(null);
-    const point = world(event), i = sheet.instances.find(i => i.id === d.id)!;
+    const i = sheet.instances.find(i => i.id === d.id);
+    if (!i) return;
+    const point = world(event);
     const next = { x: d.original.x + point.x - d.start.x, y: d.original.y + point.y - d.start.y };
     if (next.x !== d.original.x || next.y !== d.original.y) void send({ kind: 'transform', transforms: { [i.id]: { ...i.transform, position: next } } });
   }
