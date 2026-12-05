@@ -4,7 +4,11 @@ export type Context = Readonly<{ epoch: number; document: number; projectId: str
 export type Mode = 'Editing' | 'Running' | 'Paused' | 'Faulted';
 export type Command = { kind: 'start'; project: Project } | { kind: 'pause' | 'resume' | 'step' | 'release' } | { kind: 'input'; instanceId: string; action: Action['action'] };
 export type Request = { context: Context; sequence: number; command: Command };
-export type Publication = { context: Context; sequence: number; publication: number; mode: Mode; runtime: RuntimeView | null; error: string | null };
+export type Publication = {
+  context: Context; sequence: number; publication: number; mode: Mode; runtime: RuntimeView | null; error: string | null;
+  /** Private classification for the initial Start response only; not a runtime acceptance rule. */
+  startupRejection?: 'readiness';
+};
 export function sameContext(a: Context | undefined, b: Context): boolean {
   return !!a && a.epoch === b.epoch && a.document === b.document && a.projectId === b.projectId && a.revision === b.revision && a.runId === b.runId;
 }
