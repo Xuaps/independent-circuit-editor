@@ -186,6 +186,111 @@ test('held Enter on the canvas places one part; a fresh press places another', a
   expect(current.devices).toContainEqual(first.current.devices[0]);
 });
 
+type TextCanvasEnter = { trusted: boolean; repeat: boolean; outer: boolean; focused: boolean };
+declare global {
+  interface Window { textCanvasTarget: Element; textCanvasEnters: TextCanvasEnter[] }
+}
+
+test('held Enter on the canvas writes one note; a fresh press adds a distinct note at the same point', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  const text = 'Canvas Enter note';
+  const position = { x: 100, y: 100 };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install();
+  await page.addInitScript(key => {
+    window.canvasPlacementWrites = 0;
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.canvasPlacementWrites++;
+    };
+  }, key);
+  const recovery = () => page.evaluate(key => ({
+    bytes: localStorage.getItem(key), writes: window.canvasPlacementWrites,
+  }), key);
+  await open(page);
+  const before = await graph(page);
+  const sheet = before.sheets[0]!;
+  expect(sheet.annotations).toEqual([]);
+  await expect(history(page, 'Undo (0)')).toBeDisabled();
+  await expect(history(page, 'Redo (0)')).toBeDisabled();
+
+  const textTool = build(page).getByRole('button', { name: 'Text tool', exact: true });
+  const draft = build(page).getByLabel('Annotation text', { exact: true });
+  const canvas = drawing(page).getByRole('img', { name: 'Circuit drawing canvas', exact: true });
+  const notice = drawing(page).locator('.drawing-status').getByRole('status');
+  const renderedNotes = canvas.locator('text[x="100"][y="100"]').filter({ hasText: /^Canvas Enter note$/ });
+  await textTool.click();
+  await draft.fill(text);
+  await expect(draft).toBeFocused();
+  await expect(textTool).toHaveAttribute('aria-pressed', 'true');
+  await expect(toolState(page)).toHaveText('Tool: text · Selected 0');
+  await expect(canvas.locator('g[pointer-events="none"] > circle[cx="100"][cy="100"][r="12"]')).toBeVisible();
+  await expect(canvas).not.toBeFocused();
+  for (let n = 0; n < 24 && !await canvas.evaluate(node => node === document.activeElement); n++) await page.keyboard.press('Tab');
+  await expect(canvas).toBeFocused();
+  await canvas.evaluate(node => {
+    window.textCanvasTarget = node;
+    window.textCanvasEnters = [];
+    node.addEventListener('keydown', event => {
+      if (!(event instanceof KeyboardEvent) || event.key !== 'Enter') return;
+      window.textCanvasEnters.push({ trusted: event.isTrusted, repeat: event.repeat,
+        outer: event.target === node, focused: document.activeElement === node });
+    });
+  });
+  const receipt = (repeat: boolean) => ({ trusted: true, repeat, outer: true, focused: true });
+  const enters = () => page.evaluate(() => window.textCanvasEnters);
+  await page.clock.runFor(301);
+  const baseline = await recovery();
+  expect(await graph(page)).toEqual(before);
+
+  async function expectTextState(count: number) {
+    await expect(history(page, `Undo (${count})`)).toBeEnabled();
+    await expect(history(page, 'Redo (0)')).toBeDisabled();
+    await expect(notice).toHaveText('Edit applied as one undo transaction.');
+    await expect(toolState(page)).toHaveText('Tool: text · Selected 1');
+    await expect(textTool).toHaveAttribute('aria-pressed', 'true');
+    await expect(draft).toHaveValue(text);
+    expect(await canvas.evaluate(node => node === window.textCanvasTarget && node === document.activeElement)).toBe(true);
+    await expect(renderedNotes).toHaveCount(count);
+  }
+  async function placed(count: number) {
+    await expectTextState(count);
+    const project = await graph(page);
+    const annotations = project.sheets[0]!.annotations;
+    expect(annotations).toHaveLength(count);
+    expect(new Set(annotations.map(note => note.id)).size).toBe(count);
+    for (const note of annotations) {
+      expect(note.id).not.toBe('');
+      expect(note).toEqual({ id: note.id, position, text });
+    }
+    expect(project).toEqual({ ...before, revision: before.revision + count, sheets: [{ ...sheet, annotations }] });
+    await page.clock.runFor(301);
+    const stored = await recovery();
+    expect(stored).toEqual({ bytes: await page.getByTestId('project-json').textContent(), writes: baseline.writes + count });
+    return { project, stored };
+  }
+
+  let first: Awaited<ReturnType<typeof placed>>;
+  try {
+    await page.keyboard.down('Enter');
+    expect(await enters()).toEqual([receipt(false)]);
+    first = await placed(1);
+    await page.keyboard.down('Enter');
+    expect(await enters()).toEqual([receipt(false), receipt(true)]);
+    console.log('Text canvas Enter: trusted repeat on the same focused SVG while Enter is held');
+    await page.clock.runFor(301);
+    expect(await graph(page)).toEqual(first.project);
+    expect(await recovery()).toEqual(first.stored);
+    await expectTextState(1);
+  } finally { await page.keyboard.up('Enter'); }
+
+  await page.keyboard.press('Enter');
+  expect(await enters()).toEqual([receipt(false), receipt(true), receipt(false)]);
+  const { project } = await placed(2);
+  expect(project.sheets[0]!.annotations).toContainEqual(first.project.sheets[0]!.annotations[0]);
+});
+
 test('exclusive families cover v5; global search and Clear preserve history, selection and the armed tool', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   await open(page);
