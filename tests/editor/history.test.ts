@@ -53,6 +53,61 @@ it('rejects invalid history limits and overflow travel without changing stacks',
   const editor = value(createEditor({ ...empty(), revision: Number.MAX_SAFE_INTEGER - 1 })); value(editor.apply(operationsFor(editor.snapshot(), [{ op: 'page.replace', sheetId: 'sheet', page: empty().sheets[0]!.page }])));
   const before = JSON.stringify([editor.snapshot(), editor.history()]); expect(editor.undo().ok).toBe(false); expect(JSON.stringify([editor.snapshot(), editor.history()])).toBe(before);
 });
+it('corrects applied text literally as one history edit without changing note identity, order or topology', () => {
+  const base = empty(), sheet = base.sheets[0]!;
+  const a = { id: 'note_z', position: { x: 120, y: 80 }, text: '  original\r\n📝  ' };
+  const b = { id: 'note_a', position: { x: 180, y: 140 }, text: 'Keep me' };
+  const p = { ...base, sheets: [{ ...sheet, annotations: [a, b], wires: [{ id: 'w', from: { kind: 'dangling' as const, position: { x: 80, y: 200 } }, to: { kind: 'dangling' as const, position: { x: 320, y: 200 } }, waypoints: [] }] }] };
+  const editor = value(createEditor(p)), original = editor.snapshot();
+  expect(value(editor.correctAnnotationText(sheet.id, a.id, a.text))).toBe(original);
+  expect(editor.history()).toMatchObject({ undoCount: 0, redoCount: 0, retainedBytes: 0 });
+  expect(editor.dirty()).toBe(false);
+  const text = '  <tspan>literal</tspan>\r\n📝  ';
+  const corrected = { ...p, revision: 1, sheets: [{ ...p.sheets[0]!, annotations: [{ ...a, text }, b] }] };
+  expect(value(editor.correctAnnotationText(sheet.id, a.id, text))).toEqual(corrected);
+  expect(editor.history()).toMatchObject({ undoCount: 1, redoCount: 0 });
+  expect(editor.dirty()).toBe(true);
+  expect(value(editor.undo())).toEqual({ ...p, revision: 2 });
+  expect(editor.dirty()).toBe(false);
+  const restored = editor.snapshot(), redo = editor.history();
+  for (const [sheetId, id, rejected] of [[sheet.id, a.id, 'x'.repeat(4097)], [sheet.id, a.id, '\uD800'], [sheet.id, 'w', 'wrong kind'], ['elsewhere', a.id, 'wrong sheet']] as const) {
+    expect(editor.correctAnnotationText(sheetId, id, rejected).ok).toBe(false);
+    expect(editor.snapshot()).toBe(restored);
+    expect(editor.history()).toEqual(redo);
+  }
+  expect(value(editor.correctAnnotationText(sheet.id, a.id, a.text))).toBe(restored);
+  expect(editor.history()).toEqual(redo);
+  expect(value(editor.redo())).toEqual({ ...corrected, revision: 3 });
+  expect(value(editor.correctAnnotationText(sheet.id, a.id, '')).sheets[0]!.annotations).toEqual([{ ...a, text: '' }, b]);
+  expect(editor.history()).toMatchObject({ undoCount: 2, redoCount: 0 });
+});
+it('charges a note correction the same exact history budget without widening public operations or ID rules', () => {
+  const base = empty(), sheet = base.sheets[0]!;
+  const annotation = { id: 'note', position: { x: 100, y: 100 }, text: 'old' }, updated = { ...annotation, text: 'new 📝' };
+  const p = { ...base, sheets: [{ ...sheet, annotations: [annotation] }] };
+  const next = { ...p, revision: 1, sheets: [{ ...sheet, annotations: [updated] }] };
+  const bytes = [p, next].reduce((size, project) => size + new TextEncoder().encode(value(serializeProject(project))).byteLength, 0);
+  const exact = value(createEditor(p, { bytes })), tight = value(createEditor(p, { bytes: bytes - 1 }));
+  const before = tight.snapshot(), history = tight.history();
+  expect(tight.correctAnnotationText(sheet.id, annotation.id, updated.text)).toMatchObject({ ok: false, diagnostics: [{ code: 'RESOURCE_LIMIT' }] });
+  expect(tight.snapshot()).toBe(before);
+  expect(tight.history()).toEqual(history);
+  expect(tight.dirty()).toBe(false);
+  expect(value(exact.correctAnnotationText(sheet.id, annotation.id, updated.text))).toEqual(next);
+  expect(exact.history()).toMatchObject({ undoCount: 1, retainedBytes: bytes });
+  const overflow = value(createEditor({ ...p, revision: Number.MAX_SAFE_INTEGER }));
+  expect(overflow.correctAnnotationText(sheet.id, annotation.id, updated.text)).toMatchObject({ ok: false, diagnostics: [{ code: 'REVISION_OVERFLOW' }] });
+  expect(overflow.history().undoCount).toBe(0);
+  const publicEditor = value(createEditor(p)), publicBefore = publicEditor.snapshot(), publicHistory = publicEditor.history();
+  expect(publicEditor.apply({ ...operationsFor(publicBefore, []), operations: [{ op: 'annotation.replace', annotationId: annotation.id, text: updated.text }] }))
+    .toMatchObject({ ok: false, category: 'unsupported-shape', diagnostics: [{ code: 'INVALID_SHAPE' }] });
+  expect(publicEditor.apply(operationsFor(publicBefore, [
+    { op: 'annotation.remove', annotationId: annotation.id },
+    { op: 'annotation.add', sheetId: sheet.id, annotation: updated },
+  ]))).toMatchObject({ ok: false, diagnostics: [{ code: 'DUPLICATE_ID', operationIndex: 1 }] });
+  expect(publicEditor.snapshot()).toBe(publicBefore);
+  expect(publicEditor.history()).toEqual(publicHistory);
+});
 it('seed20261116/200: changed histories undo/redo/replay inverse laws with monotonic revisions', () => {
   fc.assert(fc.property(fc.array(fc.integer({ min: 1, max: 300 }), { minLength: 1, maxLength: 20 }), widths => {
     const editor = value(createEditor(empty())), states = [value(semanticDesignKey(editor.snapshot()))]; let revision = 0;

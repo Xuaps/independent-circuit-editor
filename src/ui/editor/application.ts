@@ -13,6 +13,8 @@ import { diagnostic, freeze, type Endpoint, type Instance, type Operation, type 
 
 type WireRouteBasis = Readonly<{ design: Project; routeToken: symbol }>;
 export const wireRouteBasis = Symbol('wireRouteBasis');
+type AnnotationTextBasis = Readonly<{ design: Project; annotationId: string; isCurrent(): boolean }>;
+export const annotationTextBasis = Symbol('annotationTextBasis');
 
 export type Intent =
  | { kind: 'place'; definition: string; position: Point; rotation?: Transform['rotation']; mirrorX?: boolean }
@@ -30,6 +32,7 @@ export type Intent =
  | { kind: 'relocate'; id: string; position: Point }
  | { kind: 'junction'; position: Point }
  | { kind: 'annotation'; position: Point; text: string }
+ | { kind: 'correct-annotation-text'; basis: AnnotationTextBasis; text: string }
  | { kind: 'undo' | 'redo' };
 export type EditorView = ReturnType<Extract<ReturnType<typeof createSession>, { ok: true }>['value']['view']>;
 export type EditReceipt = { ok: boolean; diagnostics: readonly import('../../core/domain/types').Diagnostic[]; selection?: readonly string[] };
@@ -49,6 +52,8 @@ export interface EditorClient {
   getSnapshot(): EditorView;
   /** In-memory route capture; a Run or file action invalidates it without replacing the cached design. */
   [wireRouteBasis]?(): WireRouteBasis | null;
+  /** Capture one applied annotation in the currently published Editing document. */
+  [annotationTextBasis]?(annotationId: string): AnnotationTextBasis | null;
   subscribe(listener: () => void): () => void;
   dispatch(intent: Intent): Promise<EditReceipt>;
   inspect(): string;
@@ -63,7 +68,8 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
   let session = created.value;
   const listeners = new Set<() => void>();
   let persistent = session.view(), cached = persistent, queue = Promise.resolve(), fileBusy = false, locked = false, document = 0, runTicket = 0;
-  let wireRouteToken = Symbol();
+  let editAdmission = Symbol();
+  const annotationBases = new WeakSet<AnnotationTextBasis>();
   let runtime: RuntimeState = { mode: 'Editing', runtime: null, error: null };
   const publish = (refresh = true) => { if (refresh) persistent = session.view(); cached = freeze({ ...persistent, mode: runtime.mode, runtime: runtime.runtime }); for (const listener of listeners) listener(); };
   const controller = runtimeController(next => { runtime = next; locked = next.mode !== 'Editing'; publish(false); }, workerFactory);
@@ -83,7 +89,7 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
     const apply = (operations: readonly Operation[]) => session.apply(operationsFor(p, operations));
     const planned = (r: Result<import('../../core/domain/types').Operations>) => r.ok ? session.apply(r.value) : r;
     let result: { ok: boolean; diagnostics: readonly import('../../core/domain/types').Diagnostic[] };
-    let selection: readonly string[] | undefined;
+    let selection: readonly string[] | undefined, publishEdit = true;
     switch (intent.kind) {
       case 'place': {
         const def = getDefinition(intent.definition, 1, p.modelSet.version); if (!def) { result = fail('UNKNOWN_DEFINITION'); break; }
@@ -107,6 +113,16 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
       }
       case 'junction': { const node = id(); result = apply([{ op: 'junction.create', sheetId: s.id, junction: { id: node, position: intent.position } }]); selection = [node]; break; }
       case 'annotation': { const node = id(); result = apply([{ op: 'annotation.add', sheetId: s.id, annotation: { id: node, position: intent.position, text: intent.text } }]); selection = [node]; break; }
+      case 'correct-annotation-text': {
+        if (locked || fileBusy) { result = fail(locked ? 'EDIT_LOCKED' : 'FILE_BUSY'); break; }
+        const { basis } = intent;
+        if (!annotationBases.has(basis) || !basis.isCurrent()) {
+          result = fail('STALE_ANNOTATION_TEXT'); break;
+        }
+        const corrected = session.correctAnnotationText(s.id, basis.annotationId, intent.text);
+        publishEdit = corrected.ok && corrected.value !== p;
+        result = corrected; break;
+      }
       case 'wire': {
         const a = endpointPosition(s, intent.from, p.modelSet.version), b = endpointPosition(s, intent.to, p.modelSet.version);
         if (!a || !b) { result = fail('MISSING_ENDPOINT'); break; }
@@ -116,7 +132,7 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
       case 'wire-straighten': {
         if (locked || fileBusy) { result = fail(locked ? 'EDIT_LOCKED' : 'FILE_BUSY'); break; }
         const { design, routeToken, wireId } = intent;
-        if (routeToken !== wireRouteToken || design !== cached.design || design.projectId !== p.projectId || design.revision !== p.revision ||
+        if (routeToken !== editAdmission || design !== cached.design || design.projectId !== p.projectId || design.revision !== p.revision ||
             design.formatVersion !== p.formatVersion || design.modelSet.id !== p.modelSet.id || design.modelSet.version !== p.modelSet.version) {
           result = fail('STALE_WIRE_ROUTE'); break;
         }
@@ -136,7 +152,7 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
       case 'split': {
         if (intent.kind === 'split-wire-gesture') {
           if (locked || fileBusy) { result = fail(locked ? 'EDIT_LOCKED' : 'FILE_BUSY'); break; }
-          if (intent.routeToken !== wireRouteToken || intent.design !== cached.design) { result = fail('STALE_WIRE_SPLIT'); break; }
+          if (intent.routeToken !== editAdmission || intent.design !== cached.design) { result = fail('STALE_WIRE_SPLIT'); break; }
           const live = wireJunctionHit(p, intent.hit.point);
           if (!live || live.wireId !== intent.hit.wireId || live.segment !== intent.hit.segment ||
               !sameRoutePoint(live.point, intent.hit.point)) { result = fail('STALE_WIRE_SPLIT'); break; }
@@ -160,14 +176,14 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
         if (r.ok) selection = [r.value.junctionMapping[intent.id]!]; break;
       }
     }
-    if (result.ok) publish();
+    if (result.ok && publishEdit) publish();
     return { ok: result.ok, diagnostics: result.diagnostics, ...(result.ok && selection ? { selection } : {}) };
   }
   const client: EditorClient = {
     run: () => {
       if (locked || fileBusy) return Promise.reject(new Error('Stop/finish file action before Run'));
-      locked = true; wireRouteToken = Symbol(); const ticket = ++runTicket;
-      // Ordinary authoring already queued still drains; route drafts are fenced at execution.
+      locked = true; editAdmission = Symbol(); const ticket = ++runTicket;
+      // Ordinary authoring already queued still drains; captured drafts are fenced at execution.
       const next = queue.then(() => { if (ticket !== runTicket) return; controller.start(session.design(), document); });
       queue = next.then(() => undefined, () => undefined); return next;
     },
@@ -177,7 +193,7 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
     getSnapshot: () => cached, subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     fileTransaction: <T,>(action: (port: FileTransaction) => Promise<T>): Promise<T> => {
       if (fileBusy) return Promise.reject(new Error('Another file transaction is busy'));
-      fileBusy = true; wireRouteToken = Symbol();
+      fileBusy = true; editAdmission = Symbol();
       const next = queue.then(async () => {
         let active = true;
         const check = () => { if (!active) throw new Error('Expired file transaction'); };
@@ -198,8 +214,15 @@ export function createLocalClient(input?: Project, id: () => string = freshId, w
     inspect: () => { const r = serializeProject(session.design()); return r.ok ? r.value : r.diagnostics.map(d => d.code).join('\n'); },
     preflight: () => runReadiness(session.design())
   };
-  Object.defineProperty(client, wireRouteBasis, {
-    value: (): WireRouteBasis | null => locked || fileBusy ? null : { design: cached.design, routeToken: wireRouteToken }
+  Object.defineProperties(client, {
+    [wireRouteBasis]: { value: (): WireRouteBasis | null => locked || fileBusy ? null : { design: cached.design, routeToken: editAdmission } },
+    [annotationTextBasis]: { value: (annotationId: string): AnnotationTextBasis | null => {
+      if (locked || fileBusy || !cached.design.sheets[0]!.annotations.some(a => a.id === annotationId)) return null;
+      const design = cached.design, admission = editAdmission;
+      const basis = Object.freeze({ design, annotationId, isCurrent: () => !locked && !fileBusy && design === cached.design && admission === editAdmission });
+      annotationBases.add(basis);
+      return basis;
+    } },
   });
   return Object.freeze(client);
 }

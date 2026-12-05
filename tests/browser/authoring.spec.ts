@@ -1193,6 +1193,273 @@ test('guarded document replacement resets only the unplaced annotation text', as
   expect(await recovery()).toEqual({ bytes: await json.textContent(), writes: settled.writes + 2 });
 });
 
+declare global { interface Window { noteCorrectionWrites: number } }
+
+test('correcting one applied note preserves topology, selection and the separate Text placement draft', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  await page.clock.install();
+  await page.addInitScript(key => {
+    const setItem = Storage.prototype.setItem;
+    window.noteCorrectionWrites = 0;
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.noteCorrectionWrites++;
+    };
+  }, key);
+  const original = { id: 'note_primary', position: { x: 180, y: 120 }, text: '  Note in A\r\n📝  ' };
+  const other = { id: 'note_secondary', position: { x: 300, y: 240 }, text: 'Other applied note' };
+  const sheet: Project['sheets'][number] = {
+    id: 'sheet', name: 'Sheet 1', page: { width: 900, height: 500, unit: 'du' },
+    instances: [], junctions: [], annotations: [original, other],
+    wires: [{ id: 'feed', from: { kind: 'dangling', position: { x: 100, y: 400 } }, to: { kind: 'dangling', position: { x: 500, y: 400 } }, waypoints: [] }],
+  };
+  const a: Project = {
+    format: 'circuit-project', formatVersion: 1, modelSet: { id: 'core.dc', version: 1 },
+    projectId: 'text_correction_a', title: 'Text correction A', revision: 5, devices: [], sheets: [sheet],
+  };
+  const bNote = { ...original, text: 'Applied note in B' };
+  const bSheet = { ...sheet, annotations: [bNote, other] };
+  const b: Project = { ...a, projectId: 'text_correction_b', title: 'Text correction B', revision: 7, sheets: [bSheet] };
+
+  await open(page);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const json = page.getByTestId('project-json'), status = page.getByTestId('file-status');
+  const inspector = page.getByRole('region', { name: 'Note text', exact: true });
+  const correction = inspector.getByRole('textbox', { name: 'New note text', exact: true });
+  const edit = inspector.getByRole('button', { name: 'Edit note text', exact: true });
+  const apply = inspector.getByRole('button', { name: 'Apply text', exact: true });
+  const cancel = inspector.getByRole('button', { name: 'Cancel', exact: true });
+  const text = page.getByLabel('Annotation text', { exact: true });
+  // The actual Object list orders this fixture as one wire, then the two notes.
+  const choosePrimary = button('Text 2'), chooseOther = button('Text 3');
+  const canvas = page.getByRole('img', { name: 'Circuit drawing canvas', exact: true });
+  const renderedPrimary = canvas.locator('text[x="180"][y="120"]');
+  const snapshot = (project: Project) => expect.poll(() => graph(page)).toEqual(project);
+  const history = async (undos: number, redos: number) => {
+    for (const [action, count] of [['Undo', undos], ['Redo', redos]] as const) {
+      if (count) await expect(button(`${action} (${count})`)).toBeEnabled();
+      else await expect(button(`${action} (${count})`)).toBeDisabled();
+    }
+  };
+  const guardedOpen = async (project: Project, choice: 'Discard' | 'Cancel') => {
+    await Promise.all([
+      page.waitForEvent('dialog', { timeout: 5_000 }).then(async dialog => {
+        const expected = dialog.type() === 'prompt' && dialog.defaultValue() === 'Cancel' && dialog.message().includes('Unsaved or unconfirmed work');
+        if (expected) await dialog.accept(choice);
+        else await dialog.dismiss();
+        expect(expected).toBe(true);
+      }),
+      page.getByLabel('Open circuit file', { exact: true }).setInputFiles({
+        name: 'text-correction.circuit.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(project)),
+      }),
+    ]);
+    await expect(button('New')).toBeEnabled();
+    await expect(page.locator('.authoring')).not.toHaveAttribute('inert', '');
+  };
+  const settled = async () => {
+    await page.clock.runFor(301);
+    const value = await page.evaluate(key => ({ bytes: localStorage.getItem(key), writes: window.noteCorrectionWrites }), key);
+    expect(value.bytes).toBe(await json.textContent());
+    return value;
+  };
+
+  await guardedOpen(a, 'Discard'); await snapshot(a);
+  await revealObjects(page);
+  const aKey = await settled();
+  const placementA = 'Separate unplaced text for A';
+  await button('Text tool').click(); await text.fill(placementA);
+  await choosePrimary.click(); await expect(choosePrimary).toHaveAttribute('aria-pressed', 'true');
+  await edit.click();
+  // The textarea displays normalized line endings, but untouched Apply must not rewrite them.
+  await expect(correction).toHaveValue(original.text.replace(/\r\n/g, '\n'));
+  await apply.click(); await expect(correction).toHaveCount(0);
+  await expect(page.getByText('Note text unchanged. No edit applied.', { exact: true })).toBeVisible();
+  await edit.click(); await correction.fill('x'.repeat(4097)); await apply.click();
+  await expect(page.getByText('Edit rejected; design and history preserved. See diagnostics.', { exact: true })).toBeVisible();
+  await expect(correction).toHaveValue('x'.repeat(4097));
+  await correction.fill('discard this correction'); await cancel.click(); await expect(correction).toHaveCount(0);
+  await edit.click(); await correction.fill('must not retarget'); await chooseOther.click();
+  await expect(correction).toHaveCount(0);
+  // Return before opening or canceling any other draft: hiding a stale draft is not enough.
+  await choosePrimary.click(); await expect(correction).toHaveCount(0);
+  await edit.click(); await expect(correction).toHaveValue(original.text.replace(/\r\n/g, '\n')); await cancel.click();
+  await chooseOther.click(); await edit.click(); await expect(correction).toHaveValue(other.text); await cancel.click();
+  await choosePrimary.click();
+  const otherCheckbox = page.getByRole('checkbox', { name: 'Select Text 3', exact: true });
+  await otherCheckbox.check(); await expect(edit).toHaveCount(0);
+  await otherCheckbox.uncheck(); await expect(edit).toBeVisible();
+  await button('Text tool').click(); await expect(text).toHaveValue(placementA);
+  await snapshot(a); await history(0, 0); expect(await settled()).toEqual(aKey);
+
+  await edit.click(); await correction.fill('stale after Page edit');
+  await reveal(page, 'Page dimensions');
+  await page.getByLabel('Page width', { exact: true }).fill('950');
+  await button('Apply page').click(); await history(1, 0); await expect(correction).toHaveCount(0);
+  await button('Undo (1)').click(); await history(0, 1);
+  const aAtSwitch = { ...a, revision: b.revision };
+  await snapshot(aAtSwitch);
+  await edit.click(); await correction.fill('stale after canceled file action');
+  await guardedOpen(b, 'Cancel'); await expect(status).toHaveText('Switch canceled; drawing and history preserved.');
+  await expect(correction).toHaveCount(0); await snapshot(aAtSwitch); await history(0, 1);
+  await expect(text).toHaveValue(placementA);
+  await edit.click(); await correction.fill('must not cross into B');
+  await guardedOpen(b, 'Discard'); await snapshot(b); await history(0, 0);
+  await expect(inspector).toHaveCount(0); await expect(text).toHaveCount(0);
+  await expect(renderedPrimary).toHaveText(bNote.text);
+  // Replacement and file finalization may legitimately write; start the oracle after they settle.
+  const bKey = await settled();
+  const placementB = 'Separate unplaced text for B';
+  await button('Text tool').click(); await expect(text).toHaveValue('Note'); await text.fill(placementB);
+  await choosePrimary.click(); await edit.click(); await expect(correction).toHaveValue(bNote.text);
+  const literal = '  <tspan data-note-probe="literal">Text & 📝</tspan>  ';
+  await correction.fill(literal); await apply.click(); await expect(correction).toHaveCount(0);
+  const corrected = { ...b, revision: b.revision + 1, sheets: [{ ...bSheet, annotations: [{ ...bNote, text: literal }, other] }] };
+  await snapshot(corrected); await history(1, 0);
+  expect(await renderedPrimary.textContent()).toBe(literal);
+  await expect(canvas.locator('[data-note-probe]')).toHaveCount(0);
+  await expect(choosePrimary).toHaveAttribute('aria-pressed', 'true');
+  await button('Text tool').click(); await expect(text).toHaveValue(placementB);
+  expect(await settled()).toEqual({ bytes: await json.textContent(), writes: bKey.writes + 1 });
+  await button('Undo (1)').click(); await history(0, 1);
+  await snapshot({ ...b, revision: b.revision + 2 });
+  await expect(renderedPrimary).toHaveText(bNote.text);
+  await expect(choosePrimary).toHaveAttribute('aria-pressed', 'true');
+  await expect(text).toHaveValue(placementB);
+  expect(await settled()).toEqual({ bytes: await json.textContent(), writes: bKey.writes + 2 });
+});
+
+type CursorInputEvent = { type: string; trusted: boolean; target: boolean };
+declare global {
+  interface Window { cursorNoteWrites: number; cursorInputEvents: CursorInputEvent[] }
+}
+
+test('incomplete cursor refuses stored Text placements and resyncs on concrete movement', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  const text = 'Deliberate zero-axis note';
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install();
+  await page.addInitScript(key => {
+    window.cursorNoteWrites = 0;
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.cursorNoteWrites++;
+    };
+  }, key);
+  const recovery = () => page.evaluate(key => ({ bytes: localStorage.getItem(key), writes: window.cursorNoteWrites }), key);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const canvas = page.locator('svg[data-canvas]');
+  const textTool = button('Text tool'), draft = page.getByLabel('Annotation text', { exact: true });
+  const coordinatePlace = button('Place at coordinates');
+  const x = page.getByLabel('Cursor X', { exact: true }), y = page.getByLabel('Cursor Y', { exact: true });
+  const hint = page.getByText('Enter both cursor coordinates, or move the canvas cursor.', { exact: true });
+  const preview = (x: number, y: number) => canvas.locator(`g[pointer-events="none"] > circle[cx="${x}"][cy="${y}"][r="12"]`);
+  const json = page.getByTestId('project-json');
+  const activate = async (control: typeof canvas, key = 'Enter') => {
+    await control.focus();
+    await expect(control).toBeFocused();
+    await page.keyboard.press(key);
+  };
+
+  await open(page);
+  await advanced(page);
+  await textTool.click();
+  await draft.fill(text);
+  await x.fill('120'); await y.fill('160');
+  await expect(preview(120, 160)).toBeVisible();
+  await page.clock.runFor(301);
+  const before = await graph(page), sheet = before.sheets[0]!, baseline = await recovery();
+  expect(sheet.annotations).toEqual([]);
+  const unchanged = async () => {
+    await page.clock.runFor(301);
+    await expect(button('Undo (0)')).toBeDisabled();
+    await expect(button('Redo (0)')).toBeDisabled();
+    expect(await graph(page)).toEqual(before);
+    expect(await recovery()).toEqual(baseline);
+    await expect(textTool).toHaveAttribute('aria-pressed', 'true');
+    await expect(draft).toHaveValue(text);
+  };
+  const blankX = async () => {
+    await expect(x).toHaveValue('');
+    await expect(y).toHaveValue('160');
+    await expect(preview(120, 160)).toBeVisible();
+    await expect(hint).toBeVisible();
+  };
+
+  await x.fill('');
+  await expect(coordinatePlace).toBeEnabled();
+  await activate(coordinatePlace); await unchanged(); await blankX();
+  await canvas.evaluate(node => {
+    window.cursorInputEvents = [];
+    node.addEventListener('keydown', event => {
+      if (event instanceof KeyboardEvent && ['Enter', 'ArrowRight'].includes(event.key)) window.cursorInputEvents.push({
+        type: event.key, trusted: event.isTrusted && !event.repeat,
+        target: event.target === node && document.activeElement === node,
+      });
+    });
+    node.addEventListener('pointermove', event => {
+      if (event instanceof PointerEvent) window.cursorInputEvents.push({
+        type: event.type, trusted: event.isTrusted, target: event.target instanceof SVGRectElement && event.target.parentNode === node,
+      });
+    });
+  });
+  const events = () => page.evaluate(() => window.cursorInputEvents);
+  const receipt = (type: string) => ({ type, trusted: true, target: true });
+  await activate(canvas);
+  expect(await events()).toEqual([receipt('Enter')]);
+  await unchanged(); await blankX();
+  await activate(canvas, 'ArrowRight');
+  expect(await events()).toEqual([receipt('Enter'), receipt('ArrowRight')]);
+  await expect(x).toHaveValue('130'); await expect(y).toHaveValue('160');
+  await expect(preview(130, 160)).toBeVisible();
+  await expect(hint).toHaveCount(0);
+
+  const screen = (x: number, y: number) => canvas.evaluate((svg, point) => {
+    if (!(svg instanceof SVGSVGElement)) throw new Error('Expected the outer SVG');
+    const matrix = svg.getScreenCTM();
+    if (!matrix) throw new Error('Expected a real drawable projection');
+    const at = new DOMPoint(point.x, point.y).matrixTransform(matrix);
+    const target = document.elementFromPoint(at.x, at.y);
+    return { x: at.x, y: at.y, background: target instanceof SVGRectElement && target.parentNode === svg };
+  }, { x, y });
+  await x.fill('130.5');
+  await expect(x).toHaveValue('130.5');
+  await expect(preview(130.5, 160)).toBeVisible();
+  await y.fill('');
+  await expect(y).toHaveValue('');
+  await expect(preview(130.5, 160)).toBeVisible();
+  await canvas.scrollIntoViewIfNeeded();
+  const concrete = await screen(340, 220);
+  expect(concrete.background).toBe(true);
+  await page.evaluate(() => { window.cursorInputEvents = []; });
+  await page.mouse.move(concrete.x, concrete.y);
+  expect(await events()).toEqual([receipt('pointermove')]);
+  await expect(x).toHaveValue('340'); await expect(y).toHaveValue('220');
+  await expect(preview(340, 220)).toBeVisible();
+  await expect(hint).toHaveCount(0);
+  await unchanged();
+  await x.fill('0');
+  await expect(preview(0, 220)).toBeVisible();
+  await activate(coordinatePlace);
+  await expect(button('Undo (1)')).toBeEnabled();
+  await expect(button('Redo (0)')).toBeDisabled();
+  const after = await graph(page), notes = after.sheets[0]!.annotations;
+  expect(notes).toHaveLength(1);
+  expect(notes[0]!.id).not.toBe('');
+  expect(after).toEqual({ ...before, revision: before.revision + 1, sheets: [{
+    ...sheet, annotations: [{ id: notes[0]!.id, text, position: { x: 0, y: 220 } }],
+  }] });
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({ bytes: await json.textContent(), writes: baseline.writes + 1 });
+  await activate(button('Undo (1)'));
+  await expect(button('Undo (0)')).toBeDisabled();
+  await expect(button('Redo (1)')).toBeEnabled();
+  expect(await graph(page)).toEqual({ ...before, revision: before.revision + 2 });
+  await expect(draft).toHaveValue(text);
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({ bytes: await json.textContent(), writes: baseline.writes + 2 });
+});
+
 test('exact symbol movement requires both coordinates but accepts explicit zero and undoes exactly', async ({ page }) => {
   const key = 'independent-circuit:recovery:v1';
   await page.clock.install();
