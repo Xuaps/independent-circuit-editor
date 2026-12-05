@@ -73,6 +73,7 @@ One **Undo** reverses each applied change.
 - Deterministic Run, Pause, Step, Resume, Stop, and Reset behavior. **Runtime → Reset runtime** clears the retained simulation trace and resets virtual time without changing the drawing.
 - Browser save/open/download, best-effort local recovery (not a backup), SVG export, and print
 - Offline reload of the production editor at the same origin: load it successfully online first and wait for **Offline ready** in Files.
+- If Files shows **Editor update ready**, that does not mean your drawing is saved. Before closing any editor tab or window, check all of them for work you want to keep. For each drawing you want to keep, finish **Save** if offered, or use **Download copy** and reopen the copy to verify it. These files contain applied drawing edits, not unapplied inputs. If you cannot confirm that you have the work you want to keep, keep working instead of closing or reloading. Then follow **How to update safely** when available: close all tabs and windows for this editor, then reopen it online in your normal browser window.
 - Shared-core CLI validation, editing, inspection, and scenario verification
 
 See [documented limitations](docs/LIMITATIONS.md) before relying on the application.
