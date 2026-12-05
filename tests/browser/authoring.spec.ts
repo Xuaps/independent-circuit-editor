@@ -169,7 +169,7 @@ test('real focus/key authoring, native property typing, rejected edits and escap
   await label.fill('<script>alert(1)</script>'); await page.getByRole('button', { name: 'Apply presentation', exact: true }).click();
   await expect.poll(async () => (await graph(page)).sheets[0]!.instances.find(i => i.id === contact.id)!.label).toBe('<script>alert(1)</script>');
   const typed = await graph(page); expect(typed.sheets[0]!.instances.find(i => i.id === contact.id)!.label).toBe('<script>alert(1)</script>'); await expect(page.locator('svg script')).toHaveCount(0);
-  await reveal(page, 'Explicit wiring'); await page.getByRole('combobox', { name: 'Wire from', exact: true }).focus(); await page.keyboard.press('Home'); await page.keyboard.press('Tab'); await page.keyboard.press('End'); await page.keyboard.press('Tab'); await page.keyboard.press('Enter');
+  await reveal(page, 'Explicit wiring'); await page.getByRole('combobox', { name: 'Wire from', exact: true }).focus(); await page.keyboard.press('Home'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Tab'); await page.keyboard.press('End'); await page.keyboard.press('Tab'); await page.keyboard.press('Enter');
   await expect.poll(async () => (await graph(page)).sheets[0]!.wires.length).toBe(1);
   const attached = (await graph(page)).sheets[0]!.wires[0]!;
   // select linked contact using visible object navigation, then real canvas shortcuts
@@ -484,7 +484,175 @@ test('drag projects symbol, ports and incident wire together; Escape discards pr
   await expect.poll(async () => (await graph(page)).revision).toBe(before.revision + 1);
 });
 
-declare global { interface Window { symbolMoveRecoveryWrites: number } }
+declare global { interface Window { symbolMoveRecoveryWrites: number; connectEndpointRecoveryWrites: number } }
+
+test('Connect endpoints requires fresh choices after guarded Open even when endpoint IDs are reused', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  await page.clock.install();
+  await page.addInitScript(key => {
+    const setItem = Storage.prototype.setItem;
+    window.connectEndpointRecoveryWrites = 0;
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.connectEndpointRecoveryWrites++;
+    };
+  }, key);
+  const recovery = () => page.evaluate(key => ({
+    bytes: localStorage.getItem(key), writes: window.connectEndpointRecoveryWrites,
+  }), key);
+  const sheet = {
+    id: 'sheet', name: 'Sheet 1', page: { width: 900, height: 500, unit: 'du' as const },
+    instances: [], wires: [], annotations: [],
+    junctions: ['j_a', 'j_b', 'j_c'].map((id, i) => ({ id, position: { x: 100 + 200 * i, y: 100 } })),
+  };
+  const a: Project = {
+    format: 'circuit-project', formatVersion: 1, modelSet: { id: 'core.dc', version: 1 },
+    projectId: 'draft_a', title: 'Endpoint draft A', revision: 5, devices: [], sheets: [sheet],
+  };
+  const bSheet = { ...sheet, junctions: sheet.junctions.map((j, i) => ({ ...j, position: { ...j.position, y: i === 0 ? 220 : 260 } })) };
+  const b: Project = { ...a, projectId: 'draft_b', title: 'Endpoint draft B', revision: 7, sheets: [bSheet] };
+
+  await open(page);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const input = page.getByLabel('Open circuit file', { exact: true });
+  const status = page.getByTestId('file-status');
+  const upload = (bytes: string) => input.setInputFiles({
+    name: 'endpoint-draft.circuit.json', mimeType: 'application/json', buffer: Buffer.from(bytes),
+  });
+  const guardedOpen = async (project: Project, choice: 'Discard' | 'Cancel') => {
+    await Promise.all([
+      page.waitForEvent('dialog', { timeout: 5_000 }).then(async dialog => {
+        const expected = dialog.type() === 'prompt' && dialog.defaultValue() === 'Cancel';
+        if (expected) await dialog.accept(choice);
+        else await dialog.dismiss();
+        expect(expected).toBe(true);
+      }),
+      upload(JSON.stringify(project)),
+    ]);
+    await expect(button('New')).toBeEnabled();
+  };
+  const history = async (undos: number, redos: number) => {
+    for (const [action, count] of [['Undo', undos], ['Redo', redos]] as const) {
+      const control = button(`${action} (${count})`);
+      if (count) await expect(control).toBeEnabled();
+      else await expect(control).toBeDisabled();
+    }
+  };
+  const inspector = page.getByRole('complementary', { name: 'Inspector and wiring', exact: true });
+  const from = inspector.getByRole('combobox', { name: 'Wire from', exact: true });
+  const to = inspector.getByRole('combobox', { name: 'Wire to', exact: true });
+  const submit = inspector.getByRole('button', { name: 'Connect endpoints', exact: true });
+  const keys = async (control: typeof from, ...strokes: string[]) => {
+    await control.focus();
+    await expect(control).toBeFocused();
+    for (const stroke of strokes) await page.keyboard.press(stroke);
+  };
+  const expectChoices = async (fromValue: string, toValue: string) => {
+    await expect(from).toHaveValue(fromValue);
+    await expect(to).toHaveValue(toValue);
+  };
+  const expectSameEndpointOrder = async () => {
+    for (const control of [from, to]) {
+      expect(await control.evaluate((select: HTMLSelectElement) => Array.from(select.options, o => o.value).filter(Boolean)))
+        .toEqual(['j_a', 'j_b', 'j_c']);
+    }
+  };
+
+  await reveal(page, 'Explicit wiring');
+  await expect(submit).toBeDisabled();
+  await guardedOpen(a, 'Discard');
+  await expect.poll(() => graph(page)).toEqual(a);
+  await reveal(page, 'Explicit wiring');
+  await expectSameEndpointOrder();
+  await keys(from, 'End', 'ArrowUp');
+  await keys(to, 'End');
+  await expectChoices('j_b', 'j_c');
+
+  const junction = page.locator('svg[data-canvas] title').filter({ hasText: /^Explicit junction j_a$/ }).locator('..');
+  await junction.locator('circle').click();
+  await expect(junction).toHaveClass('selected');
+  await expectChoices('j_b', 'j_c');
+  await reveal(page, 'Page dimensions');
+  await page.getByLabel('Page width', { exact: true }).fill('940');
+  await keys(button('Apply page'), 'Enter');
+  await expect.poll(() => graph(page)).toEqual({ ...a, revision: a.revision + 1, sheets: [{ ...sheet, page: { ...sheet.page, width: 940 } }] });
+  await history(1, 0);
+  await expectChoices('j_b', 'j_c');
+  await button('Undo (1)').click();
+  const aAfterUndo = { ...a, revision: b.revision };
+  await expect.poll(() => graph(page)).toEqual(aAfterUndo);
+  await history(0, 1);
+  await expectChoices('j_b', 'j_c');
+
+  await guardedOpen(b, 'Cancel');
+  await expect(status).toHaveText('Switch canceled; drawing and history preserved.');
+  await history(0, 1);
+  expect(await graph(page)).toEqual(aAfterUndo);
+  await expectChoices('j_b', 'j_c');
+  await upload('{');
+  await expect(status).toContainText('File action canceled or failed:');
+  await expect(button('New')).toBeEnabled();
+  await history(0, 1);
+  expect(await graph(page)).toEqual(aAfterUndo);
+  await expectChoices('j_b', 'j_c');
+
+  await guardedOpen(b, 'Discard');
+  await expect(status).toContainText('Design opened — unconfirmed.');
+  await expect.poll(() => graph(page)).toEqual(b);
+  await reveal(page, 'Explicit wiring');
+  await history(0, 0);
+  await expectSameEndpointOrder();
+  await expectChoices('', '');
+  for (const control of [from, to]) {
+    await expect(control.locator('option')).toHaveCount(4);
+    await expect(control.locator('option').first()).toHaveText('Choose an endpoint');
+    await expect(control.locator('option').first()).toBeEnabled();
+  }
+  // File transactions can write recovery themselves. Start the submit comparisons after B settles.
+  await page.clock.runFor(301);
+  const settled = await recovery();
+  expect(settled.bytes).toBe(await page.getByTestId('project-json').textContent());
+  expect(settled.writes).toBeGreaterThan(0);
+
+  const expectBlocked = async (fromValue: string, toValue: string, missing: typeof from) => {
+    await expectChoices(fromValue, toValue);
+    await expect(submit).toBeEnabled();
+    await keys(submit, 'Enter');
+    await expect(missing).toBeFocused();
+    expect(await from.evaluate((select: HTMLSelectElement) => select.validity.valueMissing)).toBe(fromValue === '');
+    expect(await to.evaluate((select: HTMLSelectElement) => select.validity.valueMissing)).toBe(toValue === '');
+    await page.clock.runFor(301);
+    await history(0, 0);
+    expect(await graph(page)).toEqual(b);
+    expect(await recovery()).toEqual(settled);
+  };
+  await expectBlocked('', '', from);
+  await keys(to, 'End');
+  await expectBlocked('', 'j_c', from);
+  await keys(to, 'Home');
+  await keys(from, 'Home', 'ArrowDown');
+  await expectBlocked('j_a', '', to);
+
+  await keys(to, 'End');
+  await expectChoices('j_a', 'j_c');
+  await keys(submit, 'Enter');
+  await history(1, 0);
+  const connected = await graph(page);
+  const [wire] = connected.sheets[0]!.wires;
+  expect(wire?.id).toBeTruthy();
+  expect(connected).toEqual({ ...b, revision: b.revision + 1, sheets: [{ ...bSheet, wires: [{
+    id: wire!.id, from: { kind: 'junction', junctionId: 'j_a' }, to: { kind: 'junction', junctionId: 'j_c' },
+    waypoints: [{ x: 500, y: 220 }],
+  }] }] });
+  await expect(page.locator(`svg[data-canvas] [data-wire="${wire!.id}"] polyline`)).toHaveAttribute('points', '100,220 500,220 500,260');
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({ bytes: await page.getByTestId('project-json').textContent(), writes: settled.writes + 1 });
+  await button('Undo (1)').click();
+  await history(0, 1);
+  expect(await graph(page)).toEqual({ ...b, revision: b.revision + 2 });
+  await reveal(page, 'Explicit wiring');
+  await expectChoices('j_a', 'j_c');
+});
 
 test('exact symbol movement requires both coordinates but accepts explicit zero and undoes exactly', async ({ page }) => {
   const key = 'independent-circuit:recovery:v1';

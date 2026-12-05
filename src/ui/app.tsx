@@ -60,14 +60,14 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   const copy = editorCopy[language], drawing = drawingCopy[language], partFamilies = copy.families;
   const titles: Readonly<Record<string, string>> = partTitles[language];
   useLayoutEffect(() => { document.documentElement.lang = language; }, [language]);
-  const [pageDimensionsReplacementEpoch, setPageDimensionsReplacementEpoch] = useState(0);
+  const [documentReplacementEpoch, setDocumentReplacementEpoch] = useState(0);
   const view = useSyncExternalStore(client.subscribe, client.getSnapshot), project = view.design, sheet = project.sheets[0]!;
   const pageWidthInput = useRef<HTMLInputElement>(null), pageHeightInput = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     // Reseed the uncontrolled form without replacing the input that may still own focus.
     if (pageWidthInput.current) pageWidthInput.current.value = String(sheet.page.width);
     if (pageHeightInput.current) pageHeightInput.current.value = String(sheet.page.height);
-  }, [pageDimensionsReplacementEpoch, sheet.id, sheet.page.width, sheet.page.height]);
+  }, [documentReplacementEpoch, sheet.id, sheet.page.width, sheet.page.height]);
   const actuation = useActuation(client, view);
   const [selection, setSelection] = useState<string[]>([]), [tool, setTool] = useState('select'), [search, setSearch] = useState('');
   const [familyId, setFamilyId] = useState<FamilyId>('power');
@@ -440,7 +440,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
         {drawing.fallback && <p>{drawing.fallback}</p>}
       </div>
       <nav className="section-links" aria-label={copy.sections}><a href="#build">{copy.build}</a><a href="#drawing">{copy.drawing}</a><a href="#inspector">{copy.inspector}</a></nav>
-      <FilePanel client={client} language={language} lock={lockFiles} replaced={() => { cancel(); setSelection([]); setIssues([]); setViewport(circuitViewport(client.getSnapshot().design)); setPageDimensionsReplacementEpoch(epoch => epoch + 1); }}/>
+      <FilePanel client={client} language={language} lock={lockFiles} replaced={() => { cancel(); setSelection([]); setIssues([]); setViewport(circuitViewport(client.getSnapshot().design)); setDocumentReplacementEpoch(epoch => epoch + 1); }}/>
       <SimulationControls client={client} view={view} busy={fileBusy} actuation={actuation} language={language}/>
     </header>
     <div className="workspace authoring" inert={fileBusy}>
@@ -554,8 +554,10 @@ export function App({ client: supplied }: { client?: EditorClient }) {
         {selectedAnnotation && <p>Text: {selectedAnnotation.text}. Annotation movement/update is unavailable; delete and add explicitly if needed.</p>}
         {project.devices.filter(d => selection.includes(d.id)).map(d => <p key={d.id}>Selected shared device {d.name} ({d.id}); deleting it unbinds all symbols rather than removing them.</p>)}
         <details className="wiring-details" open={!!selectedWire}><summary>Explicit wiring</summary><h2>Explicit wiring</h2><p>Terminals stay accessible when markings are hidden. Connected counts refer to stored wire ends.</p>
-        <form onSubmit={e => { const d = form(e), from = endpointSelect(String(d.get('from'))), to = endpointSelect(String(d.get('to'))); if (from && to) void send({ kind: 'wire', from, to }); }}>
-          <label>Wire from<select name="from">{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label><label>Wire to<select name="to">{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label><button disabled={!endpoints.length}>Connect endpoints</button>
+        <form key={documentReplacementEpoch} onSubmit={e => { const d = form(e), from = endpointSelect(String(d.get('from'))), to = endpointSelect(String(d.get('to'))); if (from && to) void send({ kind: 'wire', from, to }); }}>
+          <label>Wire from<select name="from" required defaultValue=""><option value="">Choose an endpoint</option>{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label>
+          <label>Wire to<select name="to" required defaultValue=""><option value="">Choose an endpoint</option>{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label>
+          <button disabled={!endpoints.length}>Connect endpoints</button>
         </form>
         <details><summary>Terminal / junction actions</summary>{endpoints.map(e => <button key={e.value} className="terminal" aria-pressed={!!wireStart && keyOf(wireStart) === e.value} onClick={() => terminal(e.endpoint)}>{e.label}{e.endpoint.kind === 'port' ? ` · ${connected(e.endpoint.instanceId, e.endpoint.portId)} wires` : ' · explicit node'}</button>)}<button disabled={!wireStart} onClick={() => void place(position)}>Finish dangling at cursor</button></details>
         {selectedWire && <section><h3 ref={wireHeading} tabIndex={-1}>Wire {sheet.wires.findIndex(w => w.id === selectedWire.id) + 1}</h3><code>{selectedWire.id}</code><p>From {keyOf(selectedWire.from)} → To {keyOf(selectedWire.to)}</p>
