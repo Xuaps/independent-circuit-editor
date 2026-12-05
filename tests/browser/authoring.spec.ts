@@ -817,11 +817,12 @@ test('a captured symbol release after Undo removes its target is a no-op', async
       .toMatchObject({ type: 'pointerup', pointerType: 'mouse', button: 0, buttons: 0, trusted: true, outer: true, ...end });
     if (pointerId === undefined) throw new Error('Missing captured pointer ID');
     await capture(pointerId, false);
+    return pointerId;
   };
 
   const undone = { ...before, revision: before.revision + 2 };
   let settledUndo: Awaited<ReturnType<typeof recovery>> | undefined;
-  await primary(added.id, start, moved, async () => {
+  const removedPointerId = await primary(added.id, start, moved, async () => {
     expect(await graph(page)).toEqual(placed);
     await history(1, 0);
     await page.keyboard.press('Control+z');
@@ -836,6 +837,7 @@ test('a captured symbol release after Undo removes its target is a no-op', async
   });
   console.log('Symbol target Undo release: trusted same-ID displaced pointerup on the still-capturing SVG');
   await page.clock.runFor(301);
+  await capture(removedPointerId, false);
   expect(pageErrors).toEqual([]);
   expect(await graph(page)).toEqual(undone);
   await expect(symbol(added.id)).toHaveCount(0);
