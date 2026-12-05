@@ -495,6 +495,10 @@ declare global {
     connectEndpointRecoveryWrites: number;
     symbolDragRecoveryWrites: number;
     symbolDragPointers: SymbolPointerSample[];
+    symbolUndoRecoveryWrites: number;
+    symbolUndoCanvas: SVGSVGElement;
+    symbolUndoPointers: (SymbolPointerSample & { outer: boolean })[];
+    symbolUndoKeys: { trusted: boolean; ctrlKey: boolean; repeat: boolean; outer: boolean }[];
   }
 }
 
@@ -668,6 +672,191 @@ test('secondary mouse selects a wired symbol without capturing or projecting a d
   await geometry(start, straight);
   await expect(button('Undo (0)')).toBeDisabled();
   await expect(button('Redo (1)')).toBeEnabled();
+});
+
+test('a captured symbol release after Undo removes its target is a no-op', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install();
+  await page.addInitScript(key => {
+    const setItem = Storage.prototype.setItem;
+    window.symbolUndoRecoveryWrites = 0;
+    window.symbolUndoPointers = [];
+    window.symbolUndoKeys = [];
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.symbolUndoRecoveryWrites++;
+    };
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) {
+      document.addEventListener(type, raw => {
+        if (!(raw instanceof PointerEvent) || !window.symbolUndoCanvas) return;
+        const svg = window.symbolUndoCanvas;
+        const target = raw.target instanceof Element ? raw.target : null;
+        const matrix = svg.getScreenCTM();
+        const point = matrix ? new DOMPoint(raw.clientX, raw.clientY).matrixTransform(matrix.inverse()) : null;
+        window.symbolUndoPointers.push({
+          type, id: raw.pointerId, pointerType: raw.pointerType, button: raw.button, buttons: raw.buttons, trusted: raw.isTrusted,
+          target: target?.closest('[data-instance]')?.getAttribute('data-instance') ?? null,
+          canvas: target?.closest('svg[data-canvas]') === svg, outer: target === svg,
+          x: point ? Math.round(point.x / 10) * 10 : null, y: point ? Math.round(point.y / 10) * 10 : null,
+        });
+      }, { capture: true, passive: true });
+    }
+    document.addEventListener('keydown', event => {
+      if (event.key.toLowerCase() !== 'z') return;
+      window.symbolUndoKeys.push({ trusted: event.isTrusted, ctrlKey: event.ctrlKey,
+        repeat: event.repeat, outer: event.target === window.symbolUndoCanvas });
+    }, { capture: true, passive: true });
+  }, key);
+  const recovery = () => page.evaluate(key => ({ bytes: localStorage.getItem(key), writes: window.symbolUndoRecoveryWrites }), key);
+  const fixture = wireRouteFixture();
+  const existing = fixture.sheets[0]!.instances.find(item => item.id === 'source')!;
+  const survivor = { ...existing, transform: { position: { x: 240, y: 200 }, rotation: 0 as const, mirrorX: false } };
+  const sheet = { ...fixture.sheets[0]!, instances: [survivor], junctions: [], wires: [] };
+  const before = {
+    ...fixture, projectId: 'symbol_drag_target_undo', title: 'Drag target and Undo', sheets: [sheet],
+    devices: fixture.devices.filter(device => device.id === survivor.deviceId),
+  };
+  await open(page);
+  await Promise.all([
+    page.waitForEvent('dialog', { timeout: 5_000 }).then(async dialog => {
+      const expected = dialog.type() === 'prompt' && dialog.defaultValue() === 'Cancel';
+      if (expected) await dialog.accept('Discard');
+      else await dialog.dismiss();
+      expect(expected).toBe(true);
+    }),
+    page.getByLabel('Open circuit file', { exact: true }).setInputFiles({
+      name: 'drag-target-undo.circuit.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(before)),
+    }),
+  ]);
+  await expect.poll(() => graph(page)).toEqual(before);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const history = async (undo: number, redo: number) => {
+    const undoButton = button(`Undo (${undo})`), redoButton = button(`Redo (${redo})`);
+    if (undo) await expect(undoButton).toBeEnabled(); else await expect(undoButton).toBeDisabled();
+    if (redo) await expect(redoButton).toBeEnabled(); else await expect(redoButton).toBeDisabled();
+  };
+  const json = page.getByTestId('project-json');
+  await expect(button('New')).toBeEnabled();
+  await history(0, 0);
+  await page.clock.runFor(301);
+  const initialRecovery = await recovery();
+  expect(initialRecovery.bytes).toBe(await json.textContent());
+  expect(initialRecovery.writes).toBeGreaterThan(0);
+
+  const start = { x: 400, y: 250 }, moved = { x: 450, y: 290 };
+  const added = await place(page, 'Lamp', start.x, start.y);
+  const placed = await graph(page);
+  expect(placed.revision).toBe(before.revision + 1);
+  expect(placed.sheets).toEqual([{ ...sheet, instances: [survivor, added].sort((a, b) => a.id < b.id ? -1 : 1) }]);
+  expect(placed.devices).toHaveLength(2);
+  expect(placed.devices.find(device => device.id === added.deviceId)).toMatchObject({ kind: 'lamp' });
+  expect(placed.devices.find(device => device.id === survivor.deviceId)).toEqual(before.devices[0]);
+  await history(1, 0);
+  await advanced(page);
+  await button('Fit page').click();
+  await page.getByText('Advanced workspace', { exact: true }).click();
+  const selectTool = button('Select / Cancel (Escape)');
+  await selectTool.click();
+  await expect(selectTool).toHaveAttribute('aria-pressed', 'true');
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({ bytes: await json.textContent(), writes: initialRecovery.writes + 1 });
+
+  const canvas = page.locator('svg[data-canvas]');
+  const status = page.getByRole('region', { name: 'Drawing workspace', exact: true }).getByRole('status');
+  const applied = 'Edit applied as one undo transaction.';
+  const symbol = (id: string) => canvas.locator(`[data-instance="${id}"]`);
+  await canvas.scrollIntoViewIfNeeded();
+  await canvas.evaluate((svg: SVGSVGElement) => { window.symbolUndoCanvas = svg; });
+  const screen = (point: { x: number; y: number }) => canvas.evaluate((svg: SVGSVGElement, p) => {
+    const matrix = svg.getScreenCTM();
+    if (!matrix) throw new Error('No drawing projection');
+    const client = new DOMPoint(p.x, p.y).matrixTransform(matrix);
+    const x = Math.round(client.x), y = Math.round(client.y);
+    const target = document.elementFromPoint(x, y);
+    return { x, y, onCanvas: target?.closest('svg[data-canvas]') === svg,
+      body: target?.closest('[data-instance]')?.getAttribute('data-instance') ?? null };
+  }, point);
+  const samples = (since: number) => page.evaluate(since => window.symbolUndoPointers.slice(since), since);
+  const capture = (id: number, captured: boolean) => canvas.evaluate((svg, id) => ({
+    same: svg === window.symbolUndoCanvas, focused: document.activeElement === svg, captured: svg.hasPointerCapture(id),
+  }), id).then(value => expect(value).toEqual({ same: true, focused: true, captured }));
+  const transform = (id: string, point: { x: number; y: number }) =>
+    expect(symbol(id).locator('..')).toHaveAttribute('transform', `translate(${point.x} ${point.y}) rotate(0) scale(1 1)`);
+  const isEnd = (sample: SymbolPointerSample) => ['pointerup', 'pointercancel', 'lostpointercapture'].includes(sample.type);
+  const primary = async (id: string, begin: typeof start, end: typeof moved, held: () => Promise<void>) => {
+    const origin = await screen(begin);
+    expect(origin).toMatchObject({ onCanvas: true, body: id });
+    await page.mouse.move(origin.x, origin.y);
+    const since = await page.evaluate(() => window.symbolUndoPointers.length);
+    let pointerId: number | undefined;
+    try {
+      await page.mouse.down({ button: 'left' });
+      const down = (await samples(since)).find(sample => sample.type === 'pointerdown');
+      if (!down) throw new Error('Missing primary pointerdown on symbol body');
+      pointerId = down.id;
+      expect(down).toMatchObject({ pointerType: 'mouse', button: 0, buttons: 1, trusted: true,
+        target: id, canvas: true, outer: false, ...begin });
+      await capture(pointerId, true);
+      const next = await screen(end);
+      expect(next.onCanvas).toBe(true);
+      await page.mouse.move(next.x, next.y);
+      const motion = (await samples(since)).find(sample => sample.type === 'pointermove' && sample.id === pointerId);
+      expect(motion).toMatchObject({ pointerType: 'mouse', buttons: 1, trusted: true, outer: true, ...end });
+      await transform(id, end);
+      await held();
+      await capture(pointerId, true);
+      expect((await samples(since)).filter(sample => sample.id === pointerId && isEnd(sample))).toEqual([]);
+    } finally {
+      await page.mouse.up({ button: 'left' });
+    }
+    const ending = (await samples(since)).find(sample => sample.id === pointerId && isEnd(sample));
+    expect(ending, 'Expected a delivered displaced up on the capturing SVG before any cancellation or capture loss')
+      .toMatchObject({ type: 'pointerup', pointerType: 'mouse', button: 0, buttons: 0, trusted: true, outer: true, ...end });
+    if (pointerId === undefined) throw new Error('Missing captured pointer ID');
+    await capture(pointerId, false);
+  };
+
+  const undone = { ...before, revision: before.revision + 2 };
+  let settledUndo: Awaited<ReturnType<typeof recovery>> | undefined;
+  await primary(added.id, start, moved, async () => {
+    expect(await graph(page)).toEqual(placed);
+    await history(1, 0);
+    await page.keyboard.press('Control+z');
+    expect(await page.evaluate(() => window.symbolUndoKeys)).toEqual([{ trusted: true, ctrlKey: true, repeat: false, outer: true }]);
+    await expect.poll(() => graph(page)).toEqual(undone);
+    await expect(symbol(added.id)).toHaveCount(0);
+    await history(0, 1);
+    await expect(status).toHaveText(applied);
+    await page.clock.runFor(301);
+    settledUndo = await recovery();
+    expect(settledUndo).toEqual({ bytes: await json.textContent(), writes: initialRecovery.writes + 2 });
+  });
+  console.log('Symbol target Undo release: trusted same-ID displaced pointerup on the still-capturing SVG');
+  await page.clock.runFor(301);
+  expect(pageErrors).toEqual([]);
+  expect(await graph(page)).toEqual(undone);
+  await expect(symbol(added.id)).toHaveCount(0);
+  await expect(status).toHaveText(applied);
+  await expect(selectTool).toHaveAttribute('aria-pressed', 'true');
+  await history(0, 1);
+  expect(await recovery()).toEqual(settledUndo);
+
+  const survivorMoved = { x: 290, y: 240 };
+  await primary(survivor.id, survivor.transform.position, survivorMoved, async () => {
+    expect(await graph(page)).toEqual(undone);
+    await history(0, 1);
+  });
+  await expect.poll(() => graph(page)).toEqual({ ...undone, revision: undone.revision + 1, sheets: [{
+    ...sheet, instances: [{ ...survivor, transform: { ...survivor.transform, position: survivorMoved } }],
+  }] });
+  await transform(survivor.id, survivorMoved);
+  await history(1, 0);
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({ bytes: await json.textContent(), writes: initialRecovery.writes + 3 });
+  expect(pageErrors).toEqual([]);
 });
 
 test('Connect endpoints requires fresh choices after guarded Open even when endpoint IDs are reused', async ({ page }) => {
