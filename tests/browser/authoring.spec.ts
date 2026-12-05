@@ -535,9 +535,10 @@ test('secondary mouse selects a wired symbol without capturing or projecting a d
     to: { kind: 'port', instanceId: 'lamp', portId: 'p1' }, waypoints: [],
   } satisfies Project['sheets'][number]['wires'][number];
   const sheet = {
+    // Match canonical project JSON's instance ID order for the full equality checks.
     ...fixture.sheets[0]!, junctions: [], wires: [wire], instances: [
-      { ...source, transform: { position: { x: 100, y: 230 }, rotation: 0, mirrorX: false } },
       { ...lamp, transform: { position: { x: 420, y: 200 }, rotation: 0, mirrorX: false } },
+      { ...source, transform: { position: { x: 100, y: 230 }, rotation: 0, mirrorX: false } },
     ],
   } satisfies Project['sheets'][number];
   const before = {
@@ -652,7 +653,8 @@ test('secondary mouse selects a wired symbol without capturing or projecting a d
   await heldDrag('left');
   const expected = { ...before, revision: before.revision + 1, sheets: [{
     ...sheet,
-    instances: [{ ...sheet.instances[0]!, transform: { ...sheet.instances[0]!.transform, position: moved } }, sheet.instances[1]!],
+    instances: sheet.instances.map(instance => instance.id === source.id
+      ? { ...instance, transform: { ...instance.transform, position: moved } } : instance),
     wires: [{ ...wire, waypoints: [{ x: 400, y: 240 }] }],
   }] };
   await expect.poll(() => graph(page)).toEqual(expected);
