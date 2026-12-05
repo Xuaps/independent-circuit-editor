@@ -23,6 +23,7 @@ const english = {
   selectHint: 'Choose a symbol on the drawing or in Objects to edit its label, binding and presentation.',
   crossingHint: 'Wire from terminal to terminal. Crossings never join automatically.',
   englishInspector: '',
+  noteText: 'Note text', newNoteText: 'New note text', editNoteText: 'Edit note text', applyNoteText: 'Apply text', cancelNoteText: 'Cancel',
   page: 'Page dimensions', pageWidth: 'Page width', pageHeight: 'Page height', applyPage: 'Apply page',
   advanced: 'Advanced workspace', exact: 'Exact placement', cursorX: 'Cursor X', cursorY: 'Cursor Y', place: 'Place at coordinates',
   pan: 'Pan controls', directions: { left: 'Pan left', right: 'Pan right', up: 'Pan up', down: 'Pan down' }, fitPage: 'Fit page',
@@ -32,6 +33,7 @@ const english = {
   notices: {
     initial: 'Blank project. Choose a palette item, then place on canvas or use Place at coordinates.',
     applied: 'Edit applied as one undo transaction.',
+    annotationUnchanged: 'Note text unchanged. No edit applied.',
     rejected: 'Edit rejected; design and history preserved. See diagnostics.',
     canceled: 'Gesture cancelled. No design change.',
     detourRemoved: 'Detour removed. Endpoints unchanged. Undo restores the detour.',
@@ -70,6 +72,7 @@ export const drawingCopy: Record<EditorLanguage, typeof english> = {
     selectHint: 'Elige un símbolo en el dibujo o en Objetos para editar su etiqueta, vínculo y presentación.',
     crossingHint: 'Une los terminales con cables. Los cruces nunca se conectan automáticamente.',
     englishInspector: 'Los ajustes avanzados de símbolos y cableado se muestran en inglés.',
+    noteText: 'Texto de la nota', newNoteText: 'Nuevo texto de la nota', editNoteText: 'Editar texto de la nota', applyNoteText: 'Aplicar texto', cancelNoteText: 'Cancelar',
     page: 'Dimensiones de la página', pageWidth: 'Ancho de la página', pageHeight: 'Alto de la página', applyPage: 'Aplicar página',
     advanced: 'Área de trabajo avanzada', exact: 'Colocación exacta', cursorX: 'Cursor X', cursorY: 'Cursor Y', place: 'Colocar en coordenadas',
     pan: 'Desplazar la vista', directions: { left: 'Desplazar a la izquierda', right: 'Desplazar a la derecha', up: 'Desplazar arriba', down: 'Desplazar abajo' }, fitPage: 'Ajustar a la página',
@@ -79,6 +82,7 @@ export const drawingCopy: Record<EditorLanguage, typeof english> = {
     notices: {
       initial: 'Proyecto en blanco. Elige un componente y colócalo en el lienzo o usa Colocar en coordenadas.',
       applied: 'Edición aplicada en un solo paso que se puede deshacer.',
+      annotationUnchanged: 'El texto de la nota no cambió. No se aplicó ningún cambio.',
       rejected: 'Edición rechazada; se conservan el diseño y el historial. Consulta los diagnósticos.',
       canceled: 'Acción cancelada. El diseño no cambió.',
       detourRemoved: 'Desvío eliminado sin cambiar los extremos. Deshacer restaura el desvío.',

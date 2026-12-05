@@ -73,6 +73,7 @@ export function createSession(input: unknown) {
     stop: () => stop(), reset: () => stop(true),
     cancel: () => { if (mode === 'Running' || mode === 'Paused') { engine!.clear('cancel'); synchronize(); } return view(); },
     apply: (ops: unknown) => edit(() => editor.apply(ops)), dryRun: (ops: unknown) => edit(() => editor.dryRun(ops)),
+    correctAnnotationText: (sheetId: string, annotationId: string, text: string) => edit(() => editor.correctAnnotationText(sheetId, annotationId, text)),
     undo: () => edit(editor.undo), redo: () => edit(editor.redo), markSaved: editor.markSaved,
     design: editor.snapshot
   }), diagnostics: [] };
