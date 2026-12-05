@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Context, Publication, Request } from '../../src/hosts/browser/simulation/protocol';
-import { selfhold } from '../fixtures/scenarios/build';
+import { feedback, selfhold } from '../fixtures/scenarios/build';
 const context: Context = { epoch: 1, document: 2, projectId: 'project', revision: 0, runId: 'test' };
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.resetModules(); });
-async function harness() {
+async function harness(project = selfhold()) {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
   const frames: Publication[] = [];
   const scope = { postMessage: (message: Publication) => frames.push(structuredClone(message)), onmessage: null as null | ((event: MessageEvent<Request>) => void) };
   vi.stubGlobal('self', scope); await import('../../src/hosts/browser/simulation/worker');
   let sequence = 0;
   const send = (command: Request['command'], override: Partial<Request> = {}) => scope.onmessage!({ data: { context, sequence: ++sequence, command, ...override } } as MessageEvent<Request>);
-  send({ kind: 'start', project: selfhold() });
+  send({ kind: 'start', project });
   return { frames, send, last: () => frames.at(-1)! };
 }
 describe('actual worker entry with injected host clock (shared engine, no fake physics)', () => {
@@ -60,8 +60,23 @@ describe('actual worker entry with injected host clock (shared engine, no fake p
     vi.stubGlobal('self', scope); await import('../../src/hosts/browser/simulation/worker');
     const p = selfhold(); const noSource = { ...p, sheets: [{ ...p.sheets[0]!, instances: p.sheets[0]!.instances.filter(i => i.id !== 'instance0'), wires: [] }] };
     scope.onmessage!({ data: { context, sequence: 1, command: { kind: 'start', project: noSource } } } as unknown as MessageEvent<Request>);
-    expect(frames.at(-1)?.mode).toBe('Faulted'); expect(frames.at(-1)?.error).toBeTruthy(); vi.advanceTimersByTime(500);
-    expect(frames.at(-1)?.mode).toBe('Faulted'); expect(frames.at(-1)?.runtime).toBeNull(); expect(h.frames).not.toHaveLength(0);
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toMatchObject({ sequence: 1, publication: 1, mode: 'Faulted', runtime: null, startupRejection: 'readiness' });
+    expect(frames[0]?.error).toContain('SOURCE_COUNT');
+    vi.advanceTimersByTime(500);
+    expect(frames.length).toBeGreaterThan(1);
+    expect(frames.at(-1)?.mode).toBe('Faulted'); expect(frames.at(-1)?.runtime).toBeNull();
+    expect(frames.at(-1)?.error).toBe(frames[0]?.error);
+    expect(frames.slice(1).every(frame => !Object.hasOwn(frame, 'startupRejection'))).toBe(true);
+    expect(h.frames).not.toHaveLength(0);
+    expect(h.frames.every(frame => !Object.hasOwn(frame, 'startupRejection'))).toBe(true);
+  });
+  it('does not attach readiness metadata to a real initial engine fault', async () => {
+    const h = await harness(feedback());
+    expect(h.last()).toMatchObject({ sequence: 1, publication: 1, mode: 'Faulted',
+      runtime: { status: 'faulted', lastCommittedTimeMs: null } });
+    expect(h.last().runtime?.diagnostics.map(d => d.code)).toContain('NONCONVERGENT');
+    expect(Object.hasOwn(h.last(), 'startupRejection')).toBe(false);
   });
   it('publishes at most 64 retained tail frames, not full core history on every clock tick', async () => {
     const h = await harness();

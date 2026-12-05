@@ -6,11 +6,14 @@ let session: Extract<ReturnType<typeof createSession>, { ok: true }>['value'] | 
 let context: Context | undefined, sequence = 0, publication = 0, inputSequence = 0;
 let anchor = 0, virtual = 0, lastPost = 0;
 let startupError: string | null = null;
+const readinessCodes = new Set(['SOURCE_COUNT', 'UNBOUND_INSTANCE', 'MISSING_CONTROLLER', 'DUPLICATE_CONTROLLER']);
 function reanchor() { anchor = performance.now(); virtual = session?.view().runtime?.timeMs ?? 0; }
-function publish(error: string | null = startupError) {
+function publish(error: string | null = startupError, startupRejection?: Publication['startupRejection']) {
   if (!session || !context) return;
   const v = session.view();
   const message: Publication = { context, sequence, publication: ++publication, mode: error && v.mode === 'Editing' ? 'Faulted' : v.mode, runtime: v.runtime ? { ...v.runtime, history: v.runtime.history.slice(-64) } : null, error };
+  if (startupRejection && message.sequence === 1 && message.publication === 1 && message.mode === 'Faulted' && message.runtime === null)
+    message.startupRejection = startupRejection;
   scope.postMessage(message); lastPost = performance.now();
 }
 scope.onmessage = ({ data }: MessageEvent<Request>) => {
@@ -19,7 +22,10 @@ scope.onmessage = ({ data }: MessageEvent<Request>) => {
     if (data.command?.kind !== 'start' || data.context.projectId !== data.command.project.projectId || data.context.revision !== data.command.project.revision) return;
     const created = createSession(data.command.project); if (!created.ok) return;
     context = data.context; session = created.value; sequence = data.sequence;
-    const result = session.run(context.runId); startupError = result.ok ? null : result.diagnostics.map(d => d.code).join(', '); reanchor(); publish(); return;
+    const result = session.run(context.runId);
+    const readinessRejected = !result.ok && result.diagnostics.length > 0 && result.diagnostics.every(d => readinessCodes.has(d.code));
+    startupError = result.ok ? null : result.diagnostics.map(d => d.code).join(', ');
+    reanchor(); publish(startupError, readinessRejected ? 'readiness' : undefined); return;
   }
   if (!sameContext(data.context, context) || !session || data.command.kind === 'start') return;
   sequence = data.sequence;

@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runtimeController } from '../../src/hosts/browser/simulation/controller';
+import type { RunObserver, RunResultV1 } from '../../src/hosts/browser/simulation/run-observation';
 import { createLocalClient } from '../../src/ui/editor/application';
 import type { Publication, Request, RuntimeState, WorkerPort } from '../../src/hosts/browser/simulation/protocol';
-import { selfhold } from '../fixtures/scenarios/build';
+import { feedback, selfhold } from '../fixtures/scenarios/build';
 import { createSession } from '../../src/core/session';
 class FakeWorker implements WorkerPort {
   onmessage: WorkerPort['onmessage'] = null; onerror: WorkerPort['onerror'] = null;
@@ -11,7 +12,8 @@ class FakeWorker implements WorkerPort {
   terminate() { this.terminated = true; }
   frame(overrides: Partial<Publication> = {}) {
     const request = this.sent.at(-1)!;
-    const s = createSession(selfhold()); if (!s.ok) throw Error(); s.value.run(request.context.runId);
+    const s = createSession(request.command.kind === 'start' ? request.command.project : selfhold());
+    if (!s.ok) throw Error(); s.value.run(request.context.runId);
     const v = s.value.view();
     return { context: request.context, sequence: request.sequence, publication: 1, mode: 'Running' as const, runtime: v.runtime, error: null, ...overrides };
   }
@@ -69,5 +71,173 @@ describe('bounded runtime transport and synchronous escape hatch', () => {
     await Promise.resolve(); client.control({ kind: 'pause' }); client.control({ kind: 'release' }); expect(w.sent.map(r => r.command.kind)).toEqual(['start', 'pause', 'release']);
     client.stop(); expect(client.getSnapshot().mode).toBe('Editing'); expect(w.terminated).toBe(true); finish(); await save;
     expect(client.getSnapshot().design).toEqual(selfhold()); expect(client.getSnapshot().dirty).toBe(false);
+  });
+});
+
+type AssertFalse<T extends false> = T;
+type AsyncRecorder = (row: RunResultV1) => Promise<void>;
+type _AsyncRecorderIsRejected = AssertFalse<AsyncRecorder extends RunObserver['record'] ? true : false>;
+
+describe('synthetic-only Run observation', () => {
+  const release = 'a'.repeat(40);
+  const stamp = 'VITE_EDITOR_SOURCE_REVISION';
+  afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
+
+  function fixture(factory?: () => WorkerPort) {
+    vi.stubEnv(stamp, release);
+    const workers: FakeWorker[] = [], updates: RuntimeState[] = [], results: RunResultV1[] = [];
+    let time = 10;
+    const now = vi.fn(() => time);
+    const record = vi.fn((row: RunResultV1): undefined => { results.push(row); });
+    const c = runtimeController(state => updates.push(state), factory ?? (() => {
+      const worker = new FakeWorker(); workers.push(worker); return worker;
+    }), { now, record });
+    return { c, now, record, results, updates, workers, time: (value: number) => { time = value; } };
+  }
+
+  it('records only the first accepted current usable frame, after ordinary state publication', () => {
+    const { c, workers, results, updates, time, record } = fixture();
+    record.mockImplementation(row => { expect(updates.at(-1)?.runtime?.lastCommittedTimeMs).toBe(0); results.push(row); });
+    try {
+      c.start(selfhold(), 0);
+      const w = workers[0]!, good = w.frame();
+      expect(updates.at(-1)?.runtime).toBeNull();
+      w.emit({ ...good, context: { ...good.context, document: 99 } });
+      w.emit({ ...good, sequence: 2 });
+      w.emit({ ...good, sequence: 0 });
+      w.emit({ ...good, publication: 2, runtime: null });
+      w.emit({ ...good, publication: 3, runtime: { ...good.runtime!, lastCommittedTimeMs: null } });
+      expect(results).toEqual([]);
+      time(510);
+      w.emit({ ...good, publication: 4 });
+      w.emit({ ...good, publication: 4 }); w.emit({ ...good, publication: 5 });
+      w.onerror?.({} as ErrorEvent);
+      expect(updates.at(-1)?.mode).toBe('Faulted');
+      expect(results).toEqual([{
+        v: 1, event: 'run_result', release, stage: 'first-frame', outcome: 'started', reason: 'none', duration: '500-999',
+      }]);
+    } finally { c.stop(); }
+  });
+
+  it('claims and times the result before publish, then delivers it after a synchronous Stop callback', () => {
+    vi.stubEnv(stamp, release);
+    const w = new FakeWorker(), order: string[] = [], results: RunResultV1[] = [];
+    let time = 0;
+    const c: ReturnType<typeof runtimeController> = runtimeController(state => {
+      if (state.runtime?.status === 'active') { order.push('frame'); time = 9999; c.stop(true); }
+      if (state.mode === 'Editing') order.push('stop');
+    }, () => w, { now: () => time, record: row => { order.push('observation'); results.push(row); } });
+    try {
+      c.start(selfhold(), 0); time = 99; w.emit(w.frame());
+      expect(order).toEqual(['frame', 'stop', 'observation']);
+      expect(w.terminated).toBe(true);
+      expect(results).toHaveLength(1);
+      expect(results[0]?.duration).toBe('lt100');
+    } finally { c.stop(true); }
+  });
+
+  it('counts exact initial typed readiness rejection once, without timing it', () => {
+    const { c, workers, now, results, updates } = fixture();
+    try {
+      c.start(selfhold(), 0); const w = workers[0]!;
+      const rejected = w.frame({ mode: 'Faulted', runtime: null, error: 'SOURCE_COUNT', startupRejection: 'readiness' });
+      w.emit(rejected);
+      w.emit(w.frame({ publication: 2, mode: 'Faulted', runtime: null, error: rejected.error }));
+      expect(updates.at(-1)).toEqual({ mode: 'Faulted', runtime: null, error: rejected.error });
+      expect(now).toHaveBeenCalledTimes(1); // Factory anchor only; not a timed rejection.
+      expect(results).toEqual([{
+        v: 1, event: 'run_result', release, stage: 'readiness', outcome: 'rejected', reason: 'not-ready', duration: 'unknown',
+      }]);
+    } finally { c.stop(); }
+  });
+
+  it('keeps rejection matching strict and does not infer a reason from display text', () => {
+    const { c, workers, results } = fixture();
+    try {
+      c.start(selfhold(), 0);
+      workers[0]!.emit(workers[0]!.frame({ publication: 2, mode: 'Faulted', runtime: null, error: 'SOURCE_COUNT', startupRejection: 'readiness' }));
+      c.start(selfhold(), 0);
+      const w = workers[1]!;
+      w.emit({ ...w.frame({ mode: 'Faulted', runtime: null, error: 'SOURCE_COUNT' }), startupRejection: 'future' } as unknown as Publication);
+      expect(results).toHaveLength(2);
+      for (const result of results) expect(result).toMatchObject({ stage: 'startup', outcome: 'failed', reason: 'unclassified' });
+    } finally { c.stop(); }
+  });
+
+  it('distinguishes actual pre-commit faults from prior-commit faults with no observed healthy frame', () => {
+    const { c, workers, time, results } = fixture();
+    try {
+      c.start(feedback(), 0);
+      const initial = workers[0]!.frame({ mode: 'Faulted' });
+      expect(initial.runtime).toMatchObject({ status: 'faulted', lastCommittedTimeMs: null });
+      time(110);
+      workers[0]!.emit(initial);
+      c.start(selfhold(), 0);
+      const late = workers[1]!.frame();
+      expect(late.runtime?.lastCommittedTimeMs).toBe(0);
+      // Do not deliver a successful frame for this attempt; a commit proved by the fault must not backfill success.
+      workers[1]!.emit({ ...late, publication: 2, mode: 'Faulted', runtime: { ...late.runtime!, status: 'faulted' } });
+      workers[1]!.onerror?.({} as ErrorEvent);
+      expect(results).toEqual([{
+        v: 1, event: 'run_result', release, stage: 'first-frame', outcome: 'failed', reason: 'initial-fault', duration: '100-499',
+      }]);
+    } finally { c.stop(); }
+  });
+
+  it('drops old terminal observations on Stop/Reset and replacing the worker context', () => {
+    const { c, workers, results } = fixture();
+    try {
+      c.start(selfhold(), 0); const stopped = workers[0]!;
+      c.stop(true); stopped.emit(stopped.frame()); stopped.onerror?.({} as ErrorEvent);
+      c.start(selfhold(), 0); const replaced = workers[1]!;
+      c.start(selfhold(), 1); replaced.emit(replaced.frame()); replaced.onerror?.({} as ErrorEvent);
+      expect(results).toEqual([]);
+      workers[2]!.emit(workers[2]!.frame());
+      expect(results).toHaveLength(1);
+    } finally { c.stop(); }
+  });
+
+  it.each(['transport', 'worker-error', 'watchdog', 'unclassified'] as const)('records explicit pre-frame %s without changing ordinary fault state', reason => {
+    vi.useFakeTimers();
+    const w = new FakeWorker();
+    if (reason === 'transport') w.postMessage = () => { throw new Error('test transport error'); };
+    const { c, updates, results } = fixture(() => { if (reason === 'unclassified') throw new Error('test factory error'); return w; });
+    try {
+      c.start(selfhold(), 0);
+      if (reason === 'worker-error') w.onerror?.({} as ErrorEvent);
+      if (reason === 'watchdog') vi.advanceTimersByTime(3001);
+      expect(updates.at(-1)?.mode).toBe('Faulted');
+      expect(updates.at(-1)?.error).toBeTruthy();
+      expect(results).toEqual([{
+        v: 1, event: 'run_result', release, stage: 'startup', outcome: 'failed', reason, duration: 'lt100',
+      }]);
+    } finally { c.stop(); }
+  });
+
+  it('leaves normal frames usable with absent or invalid release and when the injected clock or sink throws', () => {
+    for (const value of [undefined, '', 'A'.repeat(40), `${release}\n`]) {
+      vi.stubEnv(stamp, value);
+      const w = new FakeWorker(), frames: RuntimeState[] = [], now = vi.fn(() => 0), record = vi.fn<RunObserver['record']>();
+      const c = runtimeController(state => frames.push(state), () => w, { now, record });
+      try {
+        c.start(selfhold(), 0); w.emit(w.frame());
+        expect(frames.at(-1)?.runtime?.lastCommittedTimeMs).toBe(0);
+        expect(now).not.toHaveBeenCalled(); expect(record).not.toHaveBeenCalled();
+      } finally { c.stop(); }
+    }
+    vi.stubEnv(stamp, release);
+    const w = new FakeWorker(), updates: RuntimeState[] = [];
+    const now = vi.fn(() => { throw new Error('test clock error'); });
+    const record = vi.fn((_result: RunResultV1) => { throw new Error('test sink error'); });
+    const c = runtimeController(state => updates.push(state), () => w, { now, record });
+    try {
+      c.start(selfhold(), 0); const accepted = w.frame();
+      expect(() => w.emit(accepted)).not.toThrow();
+      expect(updates.at(-1)?.runtime).toEqual(accepted.runtime);
+      expect(record).toHaveBeenCalledExactlyOnceWith({
+        v: 1, event: 'run_result', release, stage: 'first-frame', outcome: 'started', reason: 'none', duration: 'unknown',
+      });
+      expect(() => c.stop()).not.toThrow(); expect(w.terminated).toBe(true);
+    } finally { c.stop(); }
   });
 });
