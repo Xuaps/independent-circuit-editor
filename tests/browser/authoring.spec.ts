@@ -1328,6 +1328,138 @@ test('correcting one applied note preserves topology, selection and the separate
   expect(await settled()).toEqual({ bytes: await json.textContent(), writes: bKey.writes + 2 });
 });
 
+type CursorInputEvent = { type: string; trusted: boolean; target: boolean };
+declare global {
+  interface Window { cursorNoteWrites: number; cursorInputEvents: CursorInputEvent[] }
+}
+
+test('incomplete cursor refuses stored Text placements and resyncs on concrete movement', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  const text = 'Deliberate zero-axis note';
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install();
+  await page.addInitScript(key => {
+    window.cursorNoteWrites = 0;
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.cursorNoteWrites++;
+    };
+  }, key);
+  const recovery = () => page.evaluate(key => ({ bytes: localStorage.getItem(key), writes: window.cursorNoteWrites }), key);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const canvas = page.locator('svg[data-canvas]');
+  const textTool = button('Text tool'), draft = page.getByLabel('Annotation text', { exact: true });
+  const coordinatePlace = button('Place at coordinates');
+  const x = page.getByLabel('Cursor X', { exact: true }), y = page.getByLabel('Cursor Y', { exact: true });
+  const hint = page.getByText('Enter both cursor coordinates, or move the canvas cursor.', { exact: true });
+  const preview = (x: number, y: number) => canvas.locator(`g[pointer-events="none"] > circle[cx="${x}"][cy="${y}"][r="12"]`);
+  const json = page.getByTestId('project-json');
+  const activate = async (control: typeof canvas, key = 'Enter') => {
+    await control.focus();
+    await expect(control).toBeFocused();
+    await page.keyboard.press(key);
+  };
+
+  await open(page);
+  await advanced(page);
+  await textTool.click();
+  await draft.fill(text);
+  await x.fill('120'); await y.fill('160');
+  await expect(preview(120, 160)).toBeVisible();
+  await page.clock.runFor(301);
+  const before = await graph(page), sheet = before.sheets[0]!, baseline = await recovery();
+  expect(sheet.annotations).toEqual([]);
+  const unchanged = async () => {
+    await page.clock.runFor(301);
+    await expect(button('Undo (0)')).toBeDisabled();
+    await expect(button('Redo (0)')).toBeDisabled();
+    expect(await graph(page)).toEqual(before);
+    expect(await recovery()).toEqual(baseline);
+    await expect(textTool).toHaveAttribute('aria-pressed', 'true');
+    await expect(draft).toHaveValue(text);
+  };
+  const blankX = async () => {
+    await expect(x).toHaveValue('');
+    await expect(y).toHaveValue('160');
+    await expect(preview(120, 160)).toBeVisible();
+    await expect(hint).toBeVisible();
+  };
+
+  await x.fill('');
+  await expect(coordinatePlace).toBeEnabled();
+  await activate(coordinatePlace); await unchanged(); await blankX();
+  await canvas.evaluate(node => {
+    window.cursorInputEvents = [];
+    node.addEventListener('keydown', event => {
+      if (event instanceof KeyboardEvent && ['Enter', 'ArrowRight'].includes(event.key)) window.cursorInputEvents.push({
+        type: event.key, trusted: event.isTrusted && !event.repeat,
+        target: event.target === node && document.activeElement === node,
+      });
+    });
+    node.addEventListener('pointermove', event => {
+      if (event instanceof PointerEvent) window.cursorInputEvents.push({
+        type: event.type, trusted: event.isTrusted, target: event.target instanceof SVGRectElement && event.target.parentNode === node,
+      });
+    });
+  });
+  const events = () => page.evaluate(() => window.cursorInputEvents);
+  const receipt = (type: string) => ({ type, trusted: true, target: true });
+  await activate(canvas);
+  expect(await events()).toEqual([receipt('Enter')]);
+  await unchanged(); await blankX();
+  await activate(canvas, 'ArrowRight');
+  expect(await events()).toEqual([receipt('Enter'), receipt('ArrowRight')]);
+  await expect(x).toHaveValue('130'); await expect(y).toHaveValue('160');
+  await expect(preview(130, 160)).toBeVisible();
+  await expect(hint).toHaveCount(0);
+
+  const screen = (x: number, y: number) => canvas.evaluate((svg, point) => {
+    if (!(svg instanceof SVGSVGElement)) throw new Error('Expected the outer SVG');
+    const matrix = svg.getScreenCTM();
+    if (!matrix) throw new Error('Expected a real drawable projection');
+    const at = new DOMPoint(point.x, point.y).matrixTransform(matrix);
+    const target = document.elementFromPoint(at.x, at.y);
+    return { x: at.x, y: at.y, background: target instanceof SVGRectElement && target.parentNode === svg };
+  }, { x, y });
+  await x.fill('130.5');
+  await expect(x).toHaveValue('130.5');
+  await expect(preview(130.5, 160)).toBeVisible();
+  await y.fill('');
+  await expect(y).toHaveValue('');
+  await expect(preview(130.5, 160)).toBeVisible();
+  await canvas.scrollIntoViewIfNeeded();
+  const concrete = await screen(340, 220);
+  expect(concrete.background).toBe(true);
+  await page.evaluate(() => { window.cursorInputEvents = []; });
+  await page.mouse.move(concrete.x, concrete.y);
+  expect(await events()).toEqual([receipt('pointermove')]);
+  await expect(x).toHaveValue('340'); await expect(y).toHaveValue('220');
+  await expect(preview(340, 220)).toBeVisible();
+  await expect(hint).toHaveCount(0);
+  await unchanged();
+  await x.fill('0');
+  await expect(preview(0, 220)).toBeVisible();
+  await activate(coordinatePlace);
+  await expect(button('Undo (1)')).toBeEnabled();
+  await expect(button('Redo (0)')).toBeDisabled();
+  const after = await graph(page), notes = after.sheets[0]!.annotations;
+  expect(notes).toHaveLength(1);
+  expect(notes[0]!.id).not.toBe('');
+  expect(after).toEqual({ ...before, revision: before.revision + 1, sheets: [{
+    ...sheet, annotations: [{ id: notes[0]!.id, text, position: { x: 0, y: 220 } }],
+  }] });
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({ bytes: await json.textContent(), writes: baseline.writes + 1 });
+  await activate(button('Undo (1)'));
+  await expect(button('Undo (0)')).toBeDisabled();
+  await expect(button('Redo (1)')).toBeEnabled();
+  expect(await graph(page)).toEqual({ ...before, revision: before.revision + 2 });
+  await expect(draft).toHaveValue(text);
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({ bytes: await json.textContent(), writes: baseline.writes + 2 });
+});
+
 test('exact symbol movement requires both coordinates but accepts explicit zero and undoes exactly', async ({ page }) => {
   const key = 'independent-circuit:recovery:v1';
   await page.clock.install();

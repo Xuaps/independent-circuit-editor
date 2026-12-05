@@ -33,6 +33,13 @@ const familyForPart: Record<DefinitionId, FamilyId> = {
 };
 const defaultAnnotationText = 'Note';
 const snap = (n: number) => Math.max(-999900, Math.min(999900, Math.round(n / 10) * 10));
+const snapPoint = ({ x, y }: Point): Point => ({ x: snap(x), y: snap(y) });
+type Cursor = { x: string; y: string; point: Point };
+const completeCursor = (point: Point): Cursor => ({ x: String(point.x), y: String(point.y), point });
+const initialCursor = completeCursor({ x: 100, y: 100 });
+const incomplete = (cursor: Cursor) => cursor.x === '' || cursor.y === '';
+const finitePoint = (point: Point | undefined): point is Point =>
+  point !== undefined && Number.isFinite(point.x) && Number.isFinite(point.y);
 type QuarterTurn = -90 | 90;
 const rotateQuarterTurn = (rotation: Transform['rotation'], delta: QuarterTurn) => ((rotation + delta + 360) % 360) as Transform['rotation'];
 const keyOf = (e: Endpoint) => e.kind === 'port' ? `${e.instanceId}/${e.portId}` : e.kind === 'junction' ? e.junctionId : `dangling:${e.position.x},${e.position.y}`;
@@ -86,7 +93,16 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   const missingSelector = profile < 3 && query && (matchesPart(selectorControllerId) || matchesPart(selectorContactId));
   const missingTimer = profile < 4 && query && (matchesPart(timerCoilId) || matchesPart(timedContactId));
   const missingTimedNc = profile < 5 && query && matchesPart(timedNcContactId);
-  const [position, setPosition] = useState<Point>({ x: 100, y: 100 }), [wireStart, setWireStart] = useState<Endpoint | null>(null);
+  const [cursor, setCursor] = useState(initialCursor), [wireStart, setWireStart] = useState<Endpoint | null>(null);
+  const position = cursor.point, cursorIncomplete = incomplete(cursor);
+  function editCursor(axis: 'x' | 'y', input: HTMLInputElement) {
+    const value = Number.isFinite(input.valueAsNumber) ? input.value : '';
+    setCursor(previous => {
+      const next = { ...previous, [axis]: value };
+      // The last complete point is kept only for the preview and concrete movement.
+      return incomplete(next) ? next : { ...next, point: { x: Number(next.x), y: Number(next.y) } };
+    });
+  }
   useLayoutEffect(() => {
     // Drop a removed start rather than hiding it until Redo restores the endpoint.
     if (wireStart && !endpointPosition(sheet, wireStart, profile)) setWireStart(null);
@@ -96,7 +112,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   const [placementRotation, setPlacementRotation] = useState<Transform['rotation']>(0), [placementMirror, setPlacementMirror] = useState(false);
   const [viewport, setViewport] = useState({ x: 0, y: 0, width: 1000, height: 800 });
   const [dragPreview, setDragPreview] = useState<Point | null>(null);
-  const drag = useRef<{ id: string; pointerId: number; start: Point; original: Point } | null>(null), svg = useRef<SVGSVGElement>(null);
+  const drag = useRef<{ id: string; pointerId: number; start: Point; original: Point; projectionFallback?: Point } | null>(null), svg = useRef<SVGSVGElement>(null);
   useEffect(() => { if (view.mode !== 'Editing') { drag.current = null; setDragPreview(null); setTool('select'); setWireStart(null); } }, [view.mode]);
   const current = sheet.instances.find(i => i.id === selection[0]), selectedWire = sheet.wires.find(w => w.id === selection[0]), junction = sheet.junctions.find(j => j.id === selection[0]);
   const selectedWireId = selectedWire?.id, previousWireId = useRef<string | undefined>(undefined);
@@ -105,14 +121,20 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   useLayoutEffect(() => {
     const previous = previousWireId.current;
     previousWireId.current = selectedWireId;
-    if (previous === undefined || selectedWireId === undefined || previous === selectedWireId) return;
+    if (selectedWireId === undefined || previous === selectedWireId) return;
+    if (previous === undefined) {
+      // Only a newly mounted Split gets defaults; a frozen preview never seeds them.
+      if (splitX.current) splitX.current.value = cursorIncomplete ? '' : String(position.x);
+      if (splitY.current) splitY.current.value = cursorIncomplete ? '' : String(position.y);
+      return;
+    }
     // Clear the old wire's drafts without remounting controls or moving focus.
     if (splitX.current) splitX.current.value = '';
     if (splitY.current) splitY.current.value = '';
     if (splitBranch.current) splitBranch.current.value = '';
     if (joinSide.current) joinSide.current.value = '';
     if (joinEndpoint.current) joinEndpoint.current.value = '';
-  }, [selectedWireId]);
+  }, [selectedWireId, cursorIncomplete, position.x, position.y]);
   const previousJunctionId = useRef<string | undefined>(undefined);
   const junctionX = useRef<HTMLInputElement>(null), junctionY = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -226,8 +248,8 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     const matrix = svg.current?.getScreenCTM();
     return matrix ? new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse()) : undefined;
   }
-  function world(event: { clientX: number; clientY: number }): Point {
-    const p = drawingPoint(event); return p ? { x: snap(p.x), y: snap(p.y) } : position;
+  function world(event: { clientX: number; clientY: number }, fallback = position): Point {
+    const p = drawingPoint(event); return p ? snapPoint(p) : fallback;
   }
   function beginRoute() {
     if (!routeCandidate) return;
@@ -295,6 +317,9 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     else if (tool === 'wire' && wireStart) intent = { kind: 'wire', from: wireStart, to: { kind: 'dangling', position: point } };
     else return;
     if (await send(intent)) { setWireStart(null); }
+  }
+  function placeAtCursor() {
+    if (!cursorIncomplete) void place(position);
   }
   function terminal(endpoint: Endpoint) {
     if (view.mode !== 'Editing') return;
@@ -374,8 +399,15 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     void send(final.intent);
   }
   function pointerDown(event: ReactPointerEvent<SVGSVGElement>) {
-    if (view.mode !== 'Editing' || event.button !== 0) return;
-    const point = world(event); setPosition(point);
+    if (fileBusy || view.mode !== 'Editing' || event.button !== 0) return;
+    const projected = drawingPoint(event);
+    // Unlike drag, placement cannot use a fallback or clamp a nonfinite projection.
+    if (!finitePoint(projected)) {
+      if (tool === 'select') setSelection([]);
+      return;
+    }
+    const point = snapPoint(projected);
+    setCursor(completeCursor(point));
     if (tool !== 'select') { void place(point); return; }
     setSelection([]);
   }
@@ -389,8 +421,16 @@ export function App({ client: supplied }: { client?: EditorClient }) {
   }
   function pointerMove(event: ReactPointerEvent<SVGSVGElement>) {
     if (previewRouteDrag(event)) return;
-    const point = world(event); setPosition(point);
-    const d = drag.current;
+    const projected = drawingPoint(event), d = drag.current;
+    const point = projected ? snapPoint(projected) : d?.projectionFallback ?? position;
+    if (finitePoint(projected)) {
+      if (d) delete d.projectionFallback;
+      if (!cursorIncomplete || (!fileBusy && view.mode === 'Editing')) setCursor(completeCursor(point));
+    } else if (projected && d) {
+      // Retain the old drag-only fallback for a subsequent projection loss,
+      // without copying a nonfinite projection into the placement cursor.
+      d.projectionFallback = point;
+    }
     if (d?.pointerId === event.pointerId) setDragPreview({ x: d.original.x + point.x - d.start.x, y: d.original.y + point.y - d.start.y });
   }
   function pointerUp(event: ReactPointerEvent<SVGSVGElement>) {
@@ -400,7 +440,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     drag.current = null; setDragPreview(null);
     const i = sheet.instances.find(i => i.id === d.id);
     if (!i) return;
-    const point = world(event);
+    const point = world(event, d.projectionFallback);
     const next = { x: d.original.x + point.x - d.start.x, y: d.original.y + point.y - d.start.y };
     if (next.x !== d.original.x || next.y !== d.original.y) void send({ kind: 'transform', transforms: { [i.id]: { ...i.transform, position: next } } });
   }
@@ -450,9 +490,16 @@ export function App({ client: supplied }: { client?: EditorClient }) {
       else if (event.key.toLowerCase() === 'w') { setTool('wire'); setNotice('wireShortcut'); }
       else if (event.key === 'Enter' && tool !== 'select') {
         event.preventDefault();
-        if (!event.repeat || (!placement && tool !== 'text')) void place(position);
+        if (!event.repeat || (!placement && tool !== 'text')) placeAtCursor();
       }
-      else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) { event.preventDefault(); setPosition(p => ({ x: snap(p.x + (event.key === 'ArrowRight' ? 10 : event.key === 'ArrowLeft' ? -10 : 0)), y: snap(p.y + (event.key === 'ArrowDown' ? 10 : event.key === 'ArrowUp' ? -10 : 0)) })); }
+      else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+        event.preventDefault();
+        const { key } = event;
+        setCursor(({ point }) => completeCursor(snapPoint({
+          x: point.x + (key === 'ArrowRight' ? 10 : key === 'ArrowLeft' ? -10 : 0),
+          y: point.y + (key === 'ArrowDown' ? 10 : key === 'ArrowUp' ? -10 : 0),
+        })));
+      }
     }
   }}>
     <header className="project-bar">
@@ -470,7 +517,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
         {drawing.fallback && <p>{drawing.fallback}</p>}
       </div>
       <nav className="section-links" aria-label={copy.sections}><a href="#build">{copy.build}</a><a href="#drawing">{copy.drawing}</a><a href="#inspector">{copy.inspector}</a></nav>
-      <FilePanel client={client} language={language} lock={lockFiles} replaced={() => { cancel(); setAnnotation(defaultAnnotationText); setSelection([]); setIssues([]); setViewport(circuitViewport(client.getSnapshot().design)); setDocumentReplacementEpoch(epoch => epoch + 1); }}/>
+      <FilePanel client={client} language={language} lock={lockFiles} replaced={() => { cancel(); setAnnotation(defaultAnnotationText); setCursor(previous => incomplete(previous) ? initialCursor : previous); setSelection([]); setIssues([]); setViewport(circuitViewport(client.getSnapshot().design)); setDocumentReplacementEpoch(epoch => epoch + 1); }}/>
       <SimulationControls client={client} view={view} busy={fileBusy} actuation={actuation} language={language}/>
     </header>
     <div className="workspace authoring" inert={fileBusy}>
@@ -580,7 +627,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
         </svg>
 
         {!sheet.instances.length && !sheet.annotations.length && !sheet.wires.length && !sheet.junctions.length && <div className="blank-canvas"><strong>{drawing.blankTitle}</strong><p><span>{drawing.blankChoose}</span><br/>{drawing.blankPlace}</p>{view.mode === 'Editing' && <p>{drawing.blankExample}</p>}<span>{drawing.ideal}</span></div>}
-        <div className="drawing-status"><p role="status">{drawingNoticeText(language, notice)}</p><span>{drawing.tool}: {tool === 'select' || tool === 'wire' || tool === 'junction' || tool === 'text' ? drawing.tools[tool] : titles[tool] ?? tool}{placement && ` · ${placementRotation}°${placementMirror ? ` ${drawing.mirrored}` : ''}`} · {drawing.selected} {selection.length}</span></div>
+        <div className="drawing-status"><p role="status">{drawingNoticeText(language, notice)}{cursorIncomplete && <> <span>{drawing.cursorIncomplete}</span></>}</p><span>{drawing.tool}: {tool === 'select' || tool === 'wire' || tool === 'junction' || tool === 'text' ? drawing.tools[tool] : titles[tool] ?? tool}{placement && ` · ${placementRotation}°${placementMirror ? ` ${drawing.mirrored}` : ''}`} · {drawing.selected} {selection.length}</span></div>
       </section>
       <aside id="inspector" className="inspector-panel" aria-label={drawing.inspector} tabIndex={-1}>
         <SimulationPanel client={client} view={view} select={setSelection} actuation={actuation} language={language} missingDcSource={missingDcSource} unassignedRelayContacts={unassignedRelayContacts} unassignedSelectorContacts={unassignedSelectorContacts} unassignedTimers={unassignedTimers} timerOwnerIssues={timerOwnerIssues}/>
@@ -609,7 +656,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
           <label>Wire to<select name="to" required defaultValue=""><option value="">Choose an endpoint</option>{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label>
           <button disabled={!endpoints.length}>Connect endpoints</button>
         </form>
-        <details><summary>Terminal / junction actions</summary>{endpoints.map(e => <button key={e.value} className="terminal" aria-pressed={!!wireStart && keyOf(wireStart) === e.value} onClick={() => terminal(e.endpoint)}>{e.label}{e.endpoint.kind === 'port' ? ` · ${connected(e.endpoint.instanceId, e.endpoint.portId)} wires` : ' · explicit node'}</button>)}<button disabled={!wireStart} onClick={() => void place(position)}>Finish dangling at cursor</button></details>
+        <details><summary>Terminal / junction actions</summary>{endpoints.map(e => <button key={e.value} className="terminal" aria-pressed={!!wireStart && keyOf(wireStart) === e.value} onClick={() => terminal(e.endpoint)}>{e.label}{e.endpoint.kind === 'port' ? ` · ${connected(e.endpoint.instanceId, e.endpoint.portId)} wires` : ' · explicit node'}</button>)}<button disabled={!wireStart} onClick={placeAtCursor}>Finish dangling at cursor</button></details>
         {selectedWire && <section><h3 ref={wireHeading} tabIndex={-1}>Wire {sheet.wires.findIndex(w => w.id === selectedWire.id) + 1}</h3><code>{selectedWire.id}</code><p>From {keyOf(selectedWire.from)} → To {keyOf(selectedWire.to)}</p>
           {/* Rename the same native control for a same-wire route change instead of restoring focus. */}
           {routeControlCandidate && <button key={selectedWire.id} type="button" ref={routeEdit}
@@ -632,7 +679,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
             <button onClick={() => void applyRoute()} disabled={!routeWaypoints} aria-describedby="wire-route-offset">Apply route</button>
             <button onClick={cancelRoute}>Cancel</button>
           </section>}
-          <form onSubmit={e => { const d = form(e), from = endpointSelect(String(d.get('branch'))); void send({ kind: 'split', wireId: selectedWire.id, point: { x: number(d, 'x'), y: number(d, 'y') }, ...(from ? { from } : {}) }); }}><label>Split X<input ref={splitX} name="x" type="number" required defaultValue={position.x}/></label><label>Split Y<input ref={splitY} name="y" type="number" required defaultValue={position.y}/></label><label>Optional branch from terminal<select ref={splitBranch} name="branch"><option value="">Split only</option>{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label><button>Split / join explicitly</button></form>
+          <form onSubmit={e => { const d = form(e), from = endpointSelect(String(d.get('branch'))); void send({ kind: 'split', wireId: selectedWire.id, point: { x: number(d, 'x'), y: number(d, 'y') }, ...(from ? { from } : {}) }); }}><label>Split X<input ref={splitX} name="x" type="number" required/></label><label>Split Y<input ref={splitY} name="y" type="number" required/></label><label>Optional branch from terminal<select ref={splitBranch} name="branch"><option value="">Split only</option>{endpoints.map(e => <option key={e.value} value={e.value}>{e.label}</option>)}</select></label><button>Split / join explicitly</button></form>
           <form onSubmit={e => {
             const d = form(e), side = d.get('side'), endpoint = endpointSelect(String(d.get('endpoint')));
             if ((side === 'from' || side === 'to') && endpoint) void send({ kind: 'join', wireId: selectedWire.id, side, endpoint });
@@ -653,7 +700,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
         </fieldset>
         <details className="advanced-workspace"><summary>{drawing.advanced}</summary>
           <h3>{drawing.exact}</h3>
-        <fieldset className="coordinates" disabled={view.mode !== 'Editing'}><label>{drawing.cursorX}<input type="number" step="10" value={position.x} onChange={e => setPosition(p => ({ ...p, x: Number(e.target.value) }))} /></label><label>{drawing.cursorY}<input type="number" step="10" value={position.y} onChange={e => setPosition(p => ({ ...p, y: Number(e.target.value) }))} /></label><button disabled={tool === 'select' || tool === 'wire' && !wireStart} onClick={() => void place(position)}>{drawing.place}</button></fieldset>
+        <fieldset className="coordinates" disabled={view.mode !== 'Editing'}><label>{drawing.cursorX}<input type="number" step="10" value={cursor.x} onChange={e => editCursor('x', e.currentTarget)} /></label><label>{drawing.cursorY}<input type="number" step="10" value={cursor.y} onChange={e => editCursor('y', e.currentTarget)} /></label><button disabled={tool === 'select' || tool === 'wire' && !wireStart} onClick={placeAtCursor}>{drawing.place}</button></fieldset>
 
           <div className="pan-controls" aria-label={drawing.pan}>{(['left', 'right', 'up', 'down'] as const).map(dir => <button key={dir} onClick={() => setViewport(v => ({ ...v, x: v.x + (dir === 'left' ? -100 : dir === 'right' ? 100 : 0), y: v.y + (dir === 'up' ? -100 : dir === 'down' ? 100 : 0) }))}>{drawing.directions[dir]}</button>)}</div>
           <button onClick={() => setViewport({ x: -40, y: -40, width: sheet.page.width + 80, height: sheet.page.height + 80 })}>{drawing.fitPage}</button>
