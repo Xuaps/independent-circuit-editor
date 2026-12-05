@@ -16,7 +16,7 @@ When ready, open **More files** and pick a lesson. If prompted, type **Discard**
 
 | Lesson | What to look for |
 | --- | --- |
-| **Load example** | Hold and release the circuit's Start button. The relay and lamp stay on until you press the circuit's Stop button. |
+| **Load example** | Hold and release the circuit's Start button. The relay and lamp stay on until you press the circuit's Stop button. The simulation keeps running; choose **Stop simulation** to return to editing. |
 | **Load pushbutton comparison** | Hold and release each button. The normally open branch lights while held; the normally closed branch goes dark while held. |
 | **Load relay interlock lesson** | Turn RequestA on, then RequestB. B's lamp stays dark while A is active; turn A off to see B take over. |
 | **Load timed changeover lesson** | Turn TimerEnable on. After 1,000 ms of uninterrupted virtual time, the normally closed branch's lamp goes dark and the normally open branch's lamp lights. See [Timed changeover steps](#timed-changeover-steps). |
