@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createLocalClient } from '../../../src/ui/editor/application';
+import { annotationTextBasis, createLocalClient } from '../../../src/ui/editor/application';
 import { createProject } from '../../../src/core/domain/project';
 import { decodeProject } from '../../../src/core/persistence';
 import { portPosition } from '../../../src/core/domain/geometry';
@@ -81,6 +81,69 @@ describe('replaceable authoring client over the shared session', () => {
     await c.dispatch({ kind: 'delete', ids: r.selection!, policy: 'detach' }); expect(c.getSnapshot().design.sheets[0]!.wires[0]!.from.kind).toBe('dangling');
     const text = await c.dispatch({ kind: 'annotation', position: { x: -200, y: 100 }, text: '<img src=x>' });
     await c.dispatch({ kind: 'delete', ids: text.selection!, policy: 'remove-wires' }); expect(c.getSnapshot().design.sheets[0]!.annotations).toEqual([]);
+  });
+  it('orders a captured note correction; wrong target and no-op never publish', async () => {
+    const c = setup();
+    const a = (await c.dispatch({ kind: 'annotation', position: { x: 100, y: 120 }, text: '  original\r\n  ' })).selection![0]!;
+    const b = (await c.dispatch({ kind: 'annotation', position: { x: 300, y: 220 }, text: 'second note' })).selection![0]!;
+    const before = c.getSnapshot(), basis = c[annotationTextBasis]!(a)!;
+    const correct = (text: string) => c.dispatch({ kind: 'correct-annotation-text', basis, text });
+    let notifications = 0;
+    c.subscribe(() => notifications++);
+    expect(c[annotationTextBasis]!('not_a_note')).toBeNull();
+    expect(await c.dispatch({ kind: 'correct-annotation-text', basis: { ...basis, annotationId: b }, text: 'wrong target' }))
+      .toMatchObject({ ok: false, diagnostics: [{ code: 'STALE_ANNOTATION_TEXT' }] });
+    expect((await correct('x'.repeat(4097))).ok).toBe(false);
+    expect(await correct('  original\r\n  ')).toEqual({ ok: true, diagnostics: [] });
+    expect(c.getSnapshot()).toBe(before);
+    expect(notifications).toBe(0);
+    expect(await correct('')).toEqual({ ok: true, diagnostics: [] });
+    expect(c.getSnapshot().design.sheets[0]!.annotations).toEqual(before.design.sheets[0]!.annotations.map(note => note.id === a ? { ...note, text: '' } : note));
+    expect(c.getSnapshot().history.undoCount).toBe(before.history.undoCount + 1);
+    expect(notifications).toBe(1);
+    expect((await correct('already stale')).ok).toBe(false);
+    await c.dispatch({ kind: 'undo' });
+    expect(c.getSnapshot().design).toEqual({ ...before.design, revision: before.design.revision + 2 });
+    expect((await correct('stale even after Undo')).ok).toBe(false);
+    expect(notifications).toBe(2);
+  });
+  it('fences note corrections on preceding edits, Run admission and all file admissions', async () => {
+    const c = setup();
+    const id = (await c.dispatch({ kind: 'annotation', position: { x: 100, y: 120 }, text: 'original' })).selection![0]!;
+    const capture = () => ({ kind: 'correct-annotation-text' as const, basis: c[annotationTextBasis]!(id)!, text: 'late' });
+    const initial = c.getSnapshot(), original = capture();
+    const edit = c.dispatch({ kind: 'apply', operations: [{ op: 'page.replace', sheetId: initial.design.sheets[0]!.id, page: { width: 1100, height: 800, unit: 'du' } }] });
+    const late = c.dispatch(original);
+    expect((await edit).ok).toBe(true);
+    expect(await late).toMatchObject({ ok: false, diagnostics: [{ code: 'STALE_ANNOTATION_TEXT' }] });
+    const preRun = capture(), design = c.getSnapshot().design;
+    const run = c.run();
+    expect(c[annotationTextBasis]!(id)).toBeNull();
+    c.stop(); // Cancels the queued start, but the admitted Run still invalidated the capture.
+    await run;
+    expect(c.getSnapshot().design).toBe(design);
+    expect(await c.dispatch(preRun)).toMatchObject({ ok: false, diagnostics: [{ code: 'STALE_ANNOTATION_TEXT' }] });
+
+    const before = c.getSnapshot(), preFile = capture(), pending = c.dispatch(preFile);
+    const canceled = c.fileTransaction(async () => { throw new Error('test cancel'); });
+    await expect(canceled).rejects.toThrow('test cancel');
+    expect(await pending).toMatchObject({ ok: false, diagnostics: [{ code: 'FILE_BUSY' }] });
+    expect(c.getSnapshot()).toBe(before);
+    expect(await c.dispatch(preFile)).toMatchObject({ ok: false, diagnostics: [{ code: 'STALE_ANNOTATION_TEXT' }] });
+    expect(c.getSnapshot()).toBe(before);
+    const save = capture();
+    await c.fileTransaction(async port => port.confirmSaved());
+    expect(c.getSnapshot().design).toEqual(before.design);
+    expect(c.getSnapshot().design).not.toBe(before.design);
+    expect(c.getSnapshot().dirty).toBe(false);
+    expect(await c.dispatch(save)).toMatchObject({ ok: false, diagnostics: [{ code: 'STALE_ANNOTATION_TEXT' }] });
+    const replace = capture();
+    await c.fileTransaction(async port => port.replace(structuredClone(port.design())));
+    const installed = c.getSnapshot();
+    expect(installed.design).toEqual(before.design);
+    expect(installed.history).toMatchObject({ undoCount: 0, redoCount: 0 });
+    expect(await c.dispatch(replace)).toMatchObject({ ok: false, diagnostics: [{ code: 'STALE_ANNOTATION_TEXT' }] });
+    expect(c.getSnapshot()).toBe(installed);
   });
   it('injected legal prototype identities work; no mutable session escapes', async () => {
     const blank = createProject('constructor', 'toString'); if (!blank.ok) throw Error('fixture');

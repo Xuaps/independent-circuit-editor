@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type
 import { definitionsFor, getDefinition, isTimedContact, maintainedSwitchId, selectorContactId, selectorControllerId, timedContactId, timedNcContactId, timerCoilId, type DefinitionId } from '../core/catalog';
 import { endpointPosition } from '../core/domain/geometry';
 import type { Endpoint, Instance, Operation, Point, Transform } from '../core/domain/types';
-import { createLocalClient, type EditorClient, type Intent } from './editor/application';
+import { annotationTextBasis, createLocalClient, type EditorClient, type Intent } from './editor/application';
 import { Glyph } from './editor/glyph';
 import { FilePanel } from './files/panel';
 import { DesignScene, presentationText } from './export/design';
@@ -40,6 +40,7 @@ function number(data: FormData, key: string) { return Number(data.get(key)); }
 function form(event: FormEvent<HTMLFormElement>) { event.preventDefault(); return new FormData(event.currentTarget); }
 
 type WireRouteDraft = Omit<Extract<Intent, { kind: 'wire-route' }>, 'kind'>;
+type NoteTextDraft = Omit<Extract<Intent, { kind: 'correct-annotation-text' }>, 'kind'>;
 const wireRouteGrid = 10;
 type JunctionPress = {
   intent: Extract<Intent, { kind: 'split-wire-gesture' }>;
@@ -122,6 +123,12 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     if (junctionY.current) junctionY.current.value = String(junction.position.y);
   }, [junction]);
   const selectedAnnotation = sheet.annotations.find(a => a.id === selection[0]);
+  const editableNote = client[annotationTextBasis] && view.mode === 'Editing' && !fileBusy && selection.length === 1 ? selectedAnnotation : undefined;
+  const [noteDraft, setNoteDraft] = useState<NoteTextDraft | null>(null);
+  const activeNoteDraft = noteDraft && editableNote?.id === noteDraft.basis.annotationId && noteDraft.basis.isCurrent() ? noteDraft : null;
+  useLayoutEffect(() => {
+    if (noteDraft && !activeNoteDraft) setNoteDraft(null);
+  }, [noteDraft, activeNoteDraft]);
   const [routeDraft, setRouteDraft] = useState<WireRouteDraft | null>(null);
   const [staleRoute, setStaleRoute] = useState<Pick<WireRouteDraft, 'design' | 'wireId'> | null>(null);
   const routeDrag = useRef<{ pointerId: number; start: number; offset: number } | null>(null);
@@ -149,7 +156,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     if (pointer !== undefined && svg.current?.hasPointerCapture(pointer)) svg.current.releasePointerCapture(pointer);
   }, []);
   const discardRoute = useCallback(() => { releaseRouteDrag(); setRouteDraft(null); }, [releaseRouteDrag]);
-  const lockFiles = useCallback((busy: boolean) => { if (busy) discardRoute(); setFileBusy(busy); }, [discardRoute]);
+  const lockFiles = useCallback((busy: boolean) => { if (busy) { discardRoute(); setNoteDraft(null); } setFileBusy(busy); }, [discardRoute]);
   const draftRouteToken = routeDraft?.routeToken;
   useEffect(() => {
     if (!draftRouteToken) return;
@@ -197,7 +204,23 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     else setNotice('rejected');
     return result.ok;
   }
-  function cancel() { clearJunctionGesture(); discardRoute(); const pointer = drag.current?.pointerId; drag.current = null; if (pointer !== undefined && svg.current?.hasPointerCapture(pointer)) svg.current.releasePointerCapture(pointer); setTool('select'); setWireStart(null); setPlacementRotation(0); setPlacementMirror(false); drag.current = null; setDragPreview(null); setNotice('canceled'); }
+  function beginNoteText() {
+    if (!editableNote) return;
+    const basis = client[annotationTextBasis]?.(editableNote.id);
+    if (basis?.design === project) setNoteDraft({ basis, text: editableNote.text.replace(/\r\n?/g, '\n') });
+  }
+  async function applyNoteText(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editableNote || !activeNoteDraft || !activeNoteDraft.basis.isCurrent()) return;
+    const { basis, text } = activeNoteDraft;
+    // The textarea exposes LF line endings. Preserve the committed bytes when its value is unchanged.
+    const unchanged = text === editableNote.text.replace(/\r\n?/g, '\n');
+    const result = await client.dispatch({ kind: 'correct-annotation-text', basis, text: unchanged ? editableNote.text : text });
+    setIssues(result.diagnostics);
+    if (result.ok) setNoteDraft(draft => draft?.basis === basis ? null : draft);
+    setNotice(result.ok ? unchanged ? 'annotationUnchanged' : 'applied' : 'rejected');
+  }
+  function cancel() { clearJunctionGesture(); discardRoute(); setNoteDraft(null); const pointer = drag.current?.pointerId; drag.current = null; if (pointer !== undefined && svg.current?.hasPointerCapture(pointer)) svg.current.releasePointerCapture(pointer); setTool('select'); setWireStart(null); setPlacementRotation(0); setPlacementMirror(false); drag.current = null; setDragPreview(null); setNotice('canceled'); }
   function select(id: string, multi = false) { setTool('select'); setWireStart(null); setSelection(old => multi ? old.includes(id) ? old.filter(x => x !== id) : [...old, id] : [id]); }
   function drawingPoint(event: { clientX: number; clientY: number }): Point | undefined {
     const matrix = svg.current?.getScreenCTM();
@@ -564,11 +587,21 @@ export function App({ client: supplied }: { client?: EditorClient }) {
         <fieldset disabled={view.mode !== 'Editing'} className="selection-inspector"><h2>{drawing.selection}</h2>
         {!selection.length && <div className="selection-hint"><h3>{drawing.selectSymbol}</h3><p>{drawing.selectHint}</p><p className="muted">{drawing.crossingHint}</p></div>}
         {drawing.englishInspector && <p className="muted">{drawing.englishInspector}</p>}
+        {selectedAnnotation && <section aria-label={drawing.noteText}>
+          <p>{drawing.noteText}: {selectedAnnotation.text}</p>
+          {editableNote && (activeNoteDraft ? <form onSubmit={applyNoteText}>
+            <label>{drawing.newNoteText}<textarea value={activeNoteDraft.text} onChange={event => {
+              const text = event.currentTarget.value;
+              setNoteDraft(draft => draft?.basis === activeNoteDraft.basis ? { ...draft, text } : draft);
+            }}/></label>
+            <button type="submit">{drawing.applyNoteText}</button>
+            <button type="button" onClick={() => setNoteDraft(null)}>{drawing.cancelNoteText}</button>
+          </form> : <button type="button" onClick={beginNoteText}>{drawing.editNoteText}</button>)}
+        </section>}
         <div lang="en">
         {selection.length > 1 && <p>Multiple selection: transforms support symbols only. Copy supports symbols, wires and junctions. Annotations cannot move/copy.</p>}
         {current && <InstanceInspector key={`${current.id}:${project.revision}`} instance={current} project={project} send={send} select={setSelection}/>}
         {junction && <form onSubmit={e => { const d = form(e); void send({ kind: 'relocate', id: junction.id, position: { x: number(d, 'x'), y: number(d, 'y') } }); }}><p>Junction ID: <code>{junction.id}</code>. Explicit relocation replaces its ID and remaps all incident wire ends. Undo restores the original.</p><label>Junction X<input ref={junctionX} name="x" type="number" required defaultValue={junction.position.x}/></label><label>Junction Y<input ref={junctionY} name="y" type="number" required defaultValue={junction.position.y}/></label><button>Replace junction at position</button></form>}
-        {selectedAnnotation && <p>Text: {selectedAnnotation.text}. Annotation movement/update is unavailable; delete and add explicitly if needed.</p>}
         {project.devices.filter(d => selection.includes(d.id)).map(d => <p key={d.id}>Selected shared device {d.name} ({d.id}); deleting it unbinds all symbols rather than removing them.</p>)}
         <details className="wiring-details" open={!!selectedWire}><summary>Explicit wiring</summary><h2>Explicit wiring</h2><p>Terminals stay accessible when markings are hidden. Connected counts refer to stored wire ends.</p>
         <form key={documentReplacementEpoch} onSubmit={e => { const d = form(e), from = endpointSelect(String(d.get('from'))), to = endpointSelect(String(d.get('to'))); if (from && to) void send({ kind: 'wire', from, to }); }}>
