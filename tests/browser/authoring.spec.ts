@@ -1029,6 +1029,170 @@ test('Connect endpoints requires fresh choices after guarded Open even when endp
   await expectChoices('j_a', 'j_c');
 });
 
+declare global { interface Window { annotationReplacementWrites: number } }
+
+test('guarded document replacement resets only the unplaced annotation text', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  await page.clock.install();
+  await page.addInitScript(key => {
+    const setItem = Storage.prototype.setItem;
+    window.annotationReplacementWrites = 0;
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.annotationReplacementWrites++;
+    };
+  }, key);
+  const recovery = () => page.evaluate(key => ({
+    bytes: localStorage.getItem(key), writes: window.annotationReplacementWrites,
+  }), key);
+
+  const aNote = { id: 'existing_note', position: { x: 200, y: 180 }, text: 'Applied note in A' };
+  const bNote = { id: aNote.id, position: { x: 500, y: 220 }, text: 'Applied note in B' };
+  const aDraft = 'Unplaced draft from A';
+  const bDraft = 'New deliberate note for B';
+  const sheet = {
+    id: 'sheet', name: 'Sheet 1', page: { width: 900, height: 500, unit: 'du' as const },
+    instances: [], wires: [], junctions: [], annotations: [aNote],
+  };
+  const a: Project = {
+    format: 'circuit-project', formatVersion: 1, modelSet: { id: 'core.dc', version: 1 },
+    projectId: 'annotation_a', title: 'Annotation draft A', revision: 5, devices: [], sheets: [sheet],
+  };
+  const bSheet = { ...sheet, annotations: [bNote] };
+  const b: Project = { ...a, projectId: 'annotation_b', title: 'Annotation draft B', revision: 7, sheets: [bSheet] };
+
+  await open(page);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const textTool = button('Text tool');
+  const selectTool = button('Select / Cancel (Escape)');
+  const draft = page.getByLabel('Annotation text', { exact: true });
+  const status = page.getByTestId('file-status');
+  const json = page.getByTestId('project-json');
+  const canvas = page.getByRole('img', { name: 'Circuit drawing canvas', exact: true });
+  const noteText = (text: string) => canvas.getByText(text, { exact: true });
+  const upload = (bytes: string) => page.getByLabel('Open circuit file', { exact: true }).setInputFiles({
+    name: 'annotation-draft.circuit.json', mimeType: 'application/json', buffer: Buffer.from(bytes),
+  });
+  const filesIdle = async () => {
+    await expect(button('New')).toBeEnabled();
+    await expect(page.locator('.authoring')).not.toHaveAttribute('inert', '');
+  };
+  const guardedOpen = async (project: Project, choice: 'Discard' | 'Cancel') => {
+    await Promise.all([
+      page.waitForEvent('dialog', { timeout: 5_000 }).then(async dialog => {
+        const expected = dialog.type() === 'prompt' && dialog.defaultValue() === 'Cancel'
+          && dialog.message().includes('Unsaved or unconfirmed work');
+        if (expected) await dialog.accept(choice);
+        else await dialog.dismiss();
+        expect(expected).toBe(true);
+      }),
+      upload(JSON.stringify(project)),
+    ]);
+    await filesIdle();
+  };
+  const history = async (undos: number, redos: number) => {
+    for (const [action, count] of [['Undo', undos], ['Redo', redos]] as const) {
+      const control = button(`${action} (${count})`);
+      if (count) await expect(control).toBeEnabled();
+      else await expect(control).toBeDisabled();
+    }
+  };
+  const expectTextDraft = async (text: string) => {
+    await expect(textTool).toHaveAttribute('aria-pressed', 'true');
+    await expect(draft).toHaveValue(text);
+  };
+
+  await guardedOpen(a, 'Discard');
+  await expect(status).toContainText('Design opened — unconfirmed.');
+  await expect.poll(() => graph(page)).toEqual(a);
+  await expect(noteText(aNote.text)).toBeVisible();
+  await history(0, 0);
+  await textTool.click();
+  await draft.fill(aDraft);
+  await selectTool.click();
+  await expect(draft).toHaveCount(0);
+  await textTool.click();
+  await expectTextDraft(aDraft);
+  expect(await graph(page)).toEqual(a);
+  await history(0, 0);
+
+  await reveal(page, 'Page dimensions');
+  await page.getByLabel('Page width', { exact: true }).fill('940');
+  await button('Apply page').click();
+  await expect.poll(() => graph(page)).toEqual({ ...a, revision: a.revision + 1, sheets: [{ ...sheet, page: { ...sheet.page, width: 940 } }] });
+  await expectTextDraft(aDraft);
+  await history(1, 0);
+  await button('Undo (1)').click();
+  const aBeforeReplacement = { ...a, revision: b.revision };
+  await expect.poll(() => graph(page)).toEqual(aBeforeReplacement);
+  await expectTextDraft(aDraft);
+  await history(0, 1);
+
+  await guardedOpen(b, 'Cancel');
+  await expect(status).toHaveText('Switch canceled; drawing and history preserved.');
+  expect(await graph(page)).toEqual(aBeforeReplacement);
+  await expectTextDraft(aDraft);
+  await history(0, 1);
+  await upload('{');
+  await expect(status).toContainText('File action canceled or failed: Error: MALFORMED_JSON');
+  await filesIdle();
+  expect(await graph(page)).toEqual(aBeforeReplacement);
+  await expectTextDraft(aDraft);
+  await history(0, 1);
+  await expect(noteText(aNote.text)).toBeVisible();
+
+  await guardedOpen(b, 'Discard');
+  await expect(status).toContainText('Design opened — unconfirmed.');
+  await expect.poll(() => graph(page)).toEqual(b);
+  await history(0, 0);
+  await expect(selectTool).toHaveAttribute('aria-pressed', 'true');
+  await expect(draft).toHaveCount(0);
+  await expect(noteText(aNote.text)).toHaveCount(0);
+  await expect(noteText(bNote.text)).toBeVisible();
+  // File installs/finalization can legitimately write recovery. Compare only after they settle.
+  await page.clock.runFor(301);
+  const settled = await recovery();
+  expect(settled.bytes).toBe(await json.textContent());
+  expect(settled.writes).toBeGreaterThan(0);
+
+  await textTool.click();
+  await expectTextDraft('Note');
+  await page.clock.runFor(301);
+  await history(0, 0);
+  expect(await graph(page)).toEqual(b);
+  expect(await recovery()).toEqual(settled);
+
+  const point = { x: 300, y: 280 };
+  await draft.fill(bDraft);
+  await advanced(page);
+  await page.getByLabel('Cursor X', { exact: true }).fill(String(point.x));
+  await page.getByLabel('Cursor Y', { exact: true }).fill(String(point.y));
+  await button('Place at coordinates').click();
+  await history(1, 0);
+  const placed = await graph(page);
+  const annotations = placed.sheets[0]!.annotations;
+  const added = annotations.find(note => note.id !== bNote.id);
+  expect(added?.id).toBeTruthy();
+  expect(annotations).toHaveLength(2);
+  expect(annotations).toContainEqual(bNote);
+  expect(added).toEqual({ id: added!.id, text: bDraft, position: point });
+  expect(placed).toEqual({ ...b, revision: b.revision + 1, sheets: [{ ...bSheet, annotations }] });
+  await expect(canvas.locator('text[x="300"][y="280"]')).toHaveText(bDraft);
+  await expect(noteText(bNote.text)).toBeVisible();
+  await expectTextDraft(bDraft);
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({ bytes: await json.textContent(), writes: settled.writes + 1 });
+
+  await button('Undo (1)').click();
+  await history(0, 1);
+  await expect.poll(() => graph(page)).toEqual({ ...b, revision: b.revision + 2 });
+  await expect(noteText(bDraft)).toHaveCount(0);
+  await expect(noteText(bNote.text)).toBeVisible();
+  await expectTextDraft(bDraft);
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({ bytes: await json.textContent(), writes: settled.writes + 2 });
+});
+
 test('exact symbol movement requires both coordinates but accepts explicit zero and undoes exactly', async ({ page }) => {
   const key = 'independent-circuit:recovery:v1';
   await page.clock.install();

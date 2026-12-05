@@ -31,6 +31,7 @@ const familyForPart: Record<DefinitionId, FamilyId> = {
   [selectorControllerId]: 'selectors', [selectorContactId]: 'selectors',
   [timerCoilId]: 'timers', [timedContactId]: 'timers', [timedNcContactId]: 'timers',
 };
+const defaultAnnotationText = 'Note';
 const snap = (n: number) => Math.max(-999900, Math.min(999900, Math.round(n / 10) * 10));
 type QuarterTurn = -90 | 90;
 const rotateQuarterTurn = (rotation: Transform['rotation'], delta: QuarterTurn) => ((rotation + delta + 360) % 360) as Transform['rotation'];
@@ -90,7 +91,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
     if (wireStart && !endpointPosition(sheet, wireStart, profile)) setWireStart(null);
   }, [sheet, profile, wireStart]);
   const [notice, setNotice] = useState<DrawingNotice>('initial'), [issues, setIssues] = useState<readonly import('../core/domain/types').Diagnostic[]>([]);
-  const [inspect, setInspect] = useState(false), [annotation, setAnnotation] = useState('Note');
+  const [inspect, setInspect] = useState(false), [annotation, setAnnotation] = useState(defaultAnnotationText);
   const [placementRotation, setPlacementRotation] = useState<Transform['rotation']>(0), [placementMirror, setPlacementMirror] = useState(false);
   const [viewport, setViewport] = useState({ x: 0, y: 0, width: 1000, height: 800 });
   const [dragPreview, setDragPreview] = useState<Point | null>(null);
@@ -446,7 +447,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
         {drawing.fallback && <p>{drawing.fallback}</p>}
       </div>
       <nav className="section-links" aria-label={copy.sections}><a href="#build">{copy.build}</a><a href="#drawing">{copy.drawing}</a><a href="#inspector">{copy.inspector}</a></nav>
-      <FilePanel client={client} language={language} lock={lockFiles} replaced={() => { cancel(); setSelection([]); setIssues([]); setViewport(circuitViewport(client.getSnapshot().design)); setDocumentReplacementEpoch(epoch => epoch + 1); }}/>
+      <FilePanel client={client} language={language} lock={lockFiles} replaced={() => { cancel(); setAnnotation(defaultAnnotationText); setSelection([]); setIssues([]); setViewport(circuitViewport(client.getSnapshot().design)); setDocumentReplacementEpoch(epoch => epoch + 1); }}/>
       <SimulationControls client={client} view={view} busy={fileBusy} actuation={actuation} language={language}/>
     </header>
     <div className="workspace authoring" inert={fileBusy}>
