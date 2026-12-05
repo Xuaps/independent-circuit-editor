@@ -37,6 +37,8 @@ When ready, open **More files** and pick a lesson. If prompted, type **Discard**
 
 These lessons use an ideal 24 V DC model. They do not demonstrate physical switching, hardware timing, or safety.
 
+While a lesson is running, a `lit: false` value under **Live values and electrical details → Committed observables** means the model reports that lamp off, not why. Terminal cues show potential, not current.
+
 ### If Run shows `SOURCE_COUNT`
 
 The ideal DC model requires exactly one placed, bound DC source. Two placed, bound sources block **Run** even when neither is wired. Having no placed, bound source also triggers `SOURCE_COUNT`; a placed but unbound source does not count. In **Inspector and wiring**, expand **Diagnostics / preflight** to see the rule and any other diagnostics. If editing is locked after **Run**, choose **Stop simulation** to return to editing.
