@@ -690,7 +690,7 @@ export function App({ client: supplied }: { client?: EditorClient }) {
           </form>
           <button onClick={() => void send({ kind: 'detach', wireId: selectedWire.id, side: 'from' })}>Detach from end</button><button onClick={() => void send({ kind: 'detach', wireId: selectedWire.id, side: 'to' })}>Detach to end</button>
         </section>}
-        </details></div><details><summary>{drawing.page}</summary><form onSubmit={e => { const d = form(e); void send({ kind: 'apply', operations: [{ op: 'page.replace', sheetId: sheet.id, page: { width: number(d, 'width'), height: number(d, 'height'), unit: 'du' } }] }); }}><label>{drawing.pageWidth}<input ref={pageWidthInput} name="width" type="number" defaultValue={sheet.page.width}/></label><label>{drawing.pageHeight}<input ref={pageHeightInput} name="height" type="number" defaultValue={sheet.page.height}/></label><button>{drawing.applyPage}</button></form></details>
+        </details></div><details><summary>{drawing.page}</summary><form onSubmit={e => { const d = form(e); void send({ kind: 'apply', operations: [{ op: 'page.replace', sheetId: sheet.id, page: { width: number(d, 'width'), height: number(d, 'height'), unit: 'du' } }] }); }}><label>{drawing.pageWidth}<input ref={pageWidthInput} name="width" type="number" required defaultValue={sheet.page.width}/></label><label>{drawing.pageHeight}<input ref={pageHeightInput} name="height" type="number" required defaultValue={sheet.page.height}/></label><button>{drawing.applyPage}</button></form></details>
 
         {selection.length > 0 && <fieldset lang="en" className="selection-actions" disabled={view.mode !== 'Editing'}>
           <button onClick={() => transformSelection({ rotationDelta: -90 })}>Rotate left 90°</button>
