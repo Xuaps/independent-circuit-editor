@@ -4,7 +4,15 @@ import type { Point, Project } from '../../src/core/domain/types';
 import { expectedDetour, horizontalDetour, horizontalRouteWire, routeWire, wireRouteFixture } from '../fixtures/wire-route';
 import { advanced, graph, node, open, reveal, revealObjects } from './helpers/authoring';
 
-declare global { interface Window { wireSplitRecoveryWrites: number; wireStartRecoveryWrites: number } }
+type WireSecondaryPress = { target: string | null; pointerType: string; button: number; buttons: number; trusted: boolean };
+declare global {
+  interface Window {
+    wireSplitRecoveryWrites: number;
+    wireStartRecoveryWrites: number;
+    wireSecondaryRecoveryWrites: number;
+    wireSecondaryPresses: WireSecondaryPress[];
+  }
+}
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const canvas = (page: Page) => page.locator('svg[data-canvas]');
@@ -858,4 +866,144 @@ test('Undo drops a removed Wire start without rearming it on Redo', async ({ pag
   await expect(redo(1)).toBeEnabled();
   await expect(wireTool).toHaveAttribute('aria-pressed', 'true');
   await expect(preview).toHaveCount(0);
+});
+
+test('secondary mouse presses on drawn ports and junctions do not start or finish a wire', async ({ page }) => {
+  const key = 'independent-circuit:recovery:v1';
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.install();
+  await page.addInitScript(key => {
+    const setItem = Storage.prototype.setItem;
+    window.wireSecondaryRecoveryWrites = 0;
+    window.wireSecondaryPresses = [];
+    Storage.prototype.setItem = function (k, v) {
+      setItem.call(this, k, v);
+      if (this === localStorage && k === key) window.wireSecondaryRecoveryWrites++;
+    };
+    document.addEventListener('pointerdown', event => {
+      const target = event.target;
+      if (event.button !== 2 || !(target instanceof SVGCircleElement) || !target.closest('svg[data-canvas]')) return;
+      window.wireSecondaryPresses.push({
+        target: target.getAttribute('data-port') ?? target.parentElement?.querySelector('title')?.textContent ?? null,
+        pointerType: event.pointerType, button: event.button, buttons: event.buttons, trusted: event.isTrusted,
+      });
+    }, { capture: true, passive: true });
+  }, key);
+  const recovery = () => page.evaluate(key => ({ bytes: localStorage.getItem(key), writes: window.wireSecondaryRecoveryWrites }), key);
+  const json = page.getByTestId('project-json');
+  const base = wireRouteFixture();
+  const sheet = {
+    ...base.sheets[0]!, junctions: [{ id: 'alternate', position: { x: 250, y: 280 } }], wires: [],
+    instances: base.sheets[0]!.instances.filter(i => i.id === 'source' || i.id === 'lamp').map(i => ({
+      ...i, transform: { ...i.transform, position: i.id === 'source' ? { x: 100, y: 230 } : { x: 420, y: 200 }, rotation: 0 as const },
+    })),
+  };
+  const before = {
+    ...base, projectId: 'wire_secondary_endpoint', title: 'Wire endpoint activation', sheets: [sheet],
+    devices: base.devices.filter(d => d.id === 'source_device' || d.id === 'lamp_device'),
+  };
+  await open(page);
+  await openFile(page, Buffer.from(JSON.stringify(before)));
+  await expect.poll(() => graph(page)).toEqual(before);
+  await expect(button(page, 'New')).toBeEnabled();
+  await reveal(page, 'Explicit wiring');
+  await reveal(page, 'Terminal / junction actions');
+
+  const drawing = page.getByRole('region', { name: 'Drawing workspace', exact: true });
+  const status = drawing.getByRole('status');
+  const selectTool = drawing.getByRole('button', { name: 'Select / Cancel (Escape)', exact: true });
+  const wireTool = drawing.getByRole('button', { name: 'Wire (W)', exact: true });
+  const preview = canvas(page).locator('polyline[stroke-dasharray="5 3"]');
+  const actions = page.getByText('Terminal / junction actions', { exact: true }).locator('..');
+  const finish = actions.getByRole('button', { name: 'Finish dangling at cursor', exact: true });
+  const sourceAction = actions.getByRole('button', { name: /^Supply .+ \(plus\) \[source\] · 0 wires$/ });
+  const junctionAction = actions.getByRole('button', { name: 'Junction 1 (250,280) · explicit node', exact: true });
+  const lamp = canvas(page).locator('circle[data-port="lamp/p1"]');
+  const junctionTitle = 'Explicit junction alternate';
+  const junction = canvas(page).locator('title').filter({ hasText: /^Explicit junction alternate$/ }).locator('..').locator('circle');
+  const started = 'Wire start selected. Choose another explicit terminal/junction or a dangling point.';
+  const noStart = async () => {
+    await expect(finish).toBeDisabled();
+    await expect(preview).toHaveCount(0);
+    await expect(actions.getByRole('button', { pressed: true })).toHaveCount(0);
+  };
+  const expectSourceStart = async () => {
+    await expect(status).toHaveText(started);
+    await expect(wireTool).toHaveAttribute('aria-pressed', 'true');
+    await expect(sourceAction).toHaveAttribute('aria-pressed', 'true');
+    await expect(finish).toBeEnabled();
+    // Pointer movement may move the cursor leg; only the start must stay put.
+    await expect(preview).toHaveAttribute('points', /^100,200 /);
+  };
+  await expectUnchanged(page, before);
+  await expect(button(page, 'Redo (0)')).toBeDisabled();
+  await page.clock.runFor(301);
+  const settled = await recovery();
+  expect(settled.bytes).toBe(await json.textContent());
+  expect(settled.writes).toBeGreaterThan(0);
+
+  const observed: WireSecondaryPress[] = [];
+  const rightPress = async (circle: typeof lamp, target: string, expectDraft: () => Promise<void>) => {
+    await circle.scrollIntoViewIfNeeded();
+    const box = await circle.boundingBox();
+    if (!box) throw new Error(`Missing drawn endpoint ${target}`);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down({ button: 'right' });
+    try {
+      observed.push({ target, pointerType: 'mouse', button: 2, buttons: 2, trusted: true });
+      expect(await page.evaluate(() => window.wireSecondaryPresses)).toEqual(observed);
+      await expectDraft();
+    } finally {
+      await page.mouse.up({ button: 'right' });
+    }
+    await page.clock.runFor(301);
+    await expectDraft();
+    await expect(canvas(page).locator('g.selected')).toHaveCount(0);
+    await expectUnchanged(page, before);
+    await expect(button(page, 'Redo (0)')).toBeDisabled();
+    expect(await recovery()).toEqual(settled);
+  };
+  const idleDraft = (tool: typeof wireTool, cue: string) => async () => {
+    await expect(tool).toHaveAttribute('aria-pressed', 'true');
+    await expect(status).toHaveText(cue);
+    await noStart();
+  };
+
+  await rightPress(lamp, 'lamp/p1', idleDraft(selectTool, await status.innerText()));
+  await wireTool.click();
+  await rightPress(junction, junctionTitle, idleDraft(wireTool, await status.innerText()));
+  await canvas(page).locator('circle[data-port="source/plus"]').click();
+  await expectSourceStart();
+  await rightPress(lamp, 'lamp/p1', expectSourceStart);
+  await rightPress(junction, junctionTitle, expectSourceStart);
+
+  await lamp.click();
+  await expect(button(page, 'Undo (1)')).toBeEnabled();
+  await expect(button(page, 'Redo (0)')).toBeDisabled();
+  await expect(wireTool).toHaveAttribute('aria-pressed', 'true');
+  await noStart();
+  const after = await graph(page);
+  const [wire] = after.sheets[0]!.wires;
+  expect(wire?.id).toBeTruthy();
+  expect(after).toEqual({ ...before, revision: before.revision + 1, sheets: [{ ...sheet, wires: [{
+    id: wire!.id, from: { kind: 'port', instanceId: 'source', portId: 'plus' }, to: { kind: 'port', instanceId: 'lamp', portId: 'p1' }, waypoints: [],
+  }] }] });
+  await expect(canvas(page).locator(`[data-wire="${wire!.id}"] polyline`)).toHaveAttribute('points', '100,200 400,200');
+  await page.clock.runFor(301);
+  expect(await recovery()).toEqual({ bytes: await json.textContent(), writes: settled.writes + 1 });
+  await button(page, 'Undo (1)').click();
+  const undone = { ...before, revision: before.revision + 2 };
+  await expectUnchanged(page, undone);
+  await expect(button(page, 'Redo (1)')).toBeEnabled();
+  await expect(wireTool).toHaveAttribute('aria-pressed', 'true');
+
+  await reveal(page, 'Explicit wiring');
+  await reveal(page, 'Terminal / junction actions');
+  await junctionAction.focus();
+  await expect(junctionAction).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(status).toHaveText(started);
+  await expect(junctionAction).toHaveAttribute('aria-pressed', 'true');
+  await expect(finish).toBeEnabled();
+  await expectUnchanged(page, undone);
 });

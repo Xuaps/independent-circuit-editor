@@ -528,8 +528,18 @@ export function App({ client: supplied }: { client?: EditorClient }) {
               const state = view.mode !== 'Editing' ? projectGlyph(i, view.runtime) : undefined;
               return <g data-state={view.runtime?.live.filter(o => o.target.kind === 'instance' && o.target.id === i.id).map(o => `${o.observable}:${o.value.quality === 'known' ? o.value.value : o.value.quality}`).join(' ')} data-instance={i.id} role={operational ? 'button' : undefined} aria-label={operational ? simulationCopy[language].operate(project.devices.find(d => d.id === i.deviceId)?.name ?? i.id) : undefined} tabIndex={operational ? 0 : undefined} className={selection.includes(i.id) ? 'selected' : ''} {...(operational ? actuation.bind<SVGGElement>(i.id, 'canvas') : { onPointerDown: (e: ReactPointerEvent<SVGGElement>) => { if (view.mode !== 'Editing') { e.stopPropagation(); select(i.id); } else startDrag(e, i); } })}><rect x={b.min.x} y={b.min.y} width={b.max.x - b.min.x} height={b.max.y - b.min.y} fill="transparent" stroke={selection.includes(i.id) ? 'currentColor' : 'none'} strokeDasharray="4 2"/>{state ? <Glyph instance={i} profile={profile} state={state}/> : drawing}</g>;
             },
-            port: (i, port, drawing) => <g data-potential={view.runtime?.electrical?.nets.find(n => n.nodeIds.includes(terminalKey(i.id, port)))?.potential} onPointerDown={e => { e.stopPropagation(); terminal({ kind: 'port', instanceId: i.id, portId: port }); }}>{drawing}<title>{`${presentationText(project.devices.find(d => d.id === i.deviceId)?.name ?? 'Unassigned')} ${port}: ${connected(i.id, port)} wires`}</title></g>,
-            junction: (j, drawing) => <g className={selection.includes(j.id) ? 'selected' : ''} onPointerDown={e => { e.stopPropagation(); if (tool === 'wire') terminal({ kind: 'junction', junctionId: j.id }); else select(j.id, e.shiftKey); }}>{drawing}<title>{`Explicit junction ${j.id}`}</title></g>,
+            port: (i, port, drawing) => <g data-potential={view.runtime?.electrical?.nets.find(n => n.nodeIds.includes(terminalKey(i.id, port)))?.potential} onPointerDown={e => {
+              e.stopPropagation();
+              if (e.pointerType === 'mouse' && e.button !== 0) return;
+              terminal({ kind: 'port', instanceId: i.id, portId: port });
+            }}>{drawing}<title>{`${presentationText(project.devices.find(d => d.id === i.deviceId)?.name ?? 'Unassigned')} ${port}: ${connected(i.id, port)} wires`}</title></g>,
+            junction: (j, drawing) => <g className={selection.includes(j.id) ? 'selected' : ''} onPointerDown={e => {
+              e.stopPropagation();
+              if (tool === 'wire') {
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                terminal({ kind: 'junction', junctionId: j.id });
+              } else select(j.id, e.shiftKey);
+            }}>{drawing}<title>{`Explicit junction ${j.id}`}</title></g>,
             annotation: (a, drawing) => <g onPointerDown={e => { e.stopPropagation(); select(a.id); }}>{drawing}</g>
           }}/>
           {routeHandle && routeCandidate && <g aria-hidden="true">
